@@ -443,7 +443,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('villare_user', JSON.stringify(updated));
 
       const accounts = getStoredAccounts();
-      const idx = accounts.findIndex((a) => a.user.id === user.id);
+      const prevEmail = user.email.toLowerCase();
+      const idx = accounts.findIndex(
+        (a) => a.user.id === user.id || a.user.email.toLowerCase() === prevEmail
+      );
       if (idx !== -1) {
         accounts[idx].user = updated;
         saveStoredAccounts(accounts);

@@ -86,6 +86,18 @@ export const OwnerSettings: React.FC = () => {
   }, [avatarPreview]);
 
   useEffect(() => {
+    if (!user) return;
+    setOwnerDetail((prev) => prev || user);
+    setName(user.name || '');
+    setEmail(user.email || '');
+    setPhone(user.phone || '');
+    if (user.avatar) {
+      setAvatar(user.avatar);
+      setAvatarPreview(user.avatar);
+    }
+  }, [user?.id, user?.name, user?.email, user?.phone, user?.avatar]);
+
+  useEffect(() => {
     if (!token) return;
     let active = true;
     fetch('/api/users/me', {
@@ -94,11 +106,18 @@ export const OwnerSettings: React.FC = () => {
         Accept: 'application/json',
       },
     })
-      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
-      .then(({ ok, json }) => {
+      .then((res) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) return { ok: false, json: {} };
+        return res.json().then((json) => ({ ok: res.ok, json }));
+      })
+      .then(({ ok, json }: { ok: boolean; json: any }) => {
         if (active && ok && json.success && json.user) {
           setOwnerDetail(json.user);
-          if (json.user.avatar && !avatarPreview) {
+          setName(json.user.name || '');
+          setEmail(json.user.email || '');
+          setPhone(json.user.phone || '');
+          if (json.user.avatar) {
             setAvatar(json.user.avatar);
             setAvatarPreview(json.user.avatar);
           }
@@ -161,7 +180,16 @@ export const OwnerSettings: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileSaveError(null);
-    updateProfile({ name, email, phone, avatar: avatar || undefined });
+
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPhone = phone.trim();
+    const localUpdated = {
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      avatar: avatar || undefined,
+    };
 
     if (token) {
       try {
@@ -172,23 +200,35 @@ export const OwnerSettings: React.FC = () => {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
-            name: name.trim(),
-            email: email.trim().toLowerCase(),
-            phone: phone.trim(),
+            name: cleanName,
+            email: cleanEmail,
+            phone: cleanPhone,
             avatar: avatar || '',
           }),
         });
-        const json = await res.json().catch(() => ({}));
+        const contentType = res.headers.get('content-type') || '';
+        const json = contentType.includes('application/json')
+          ? await res.json().catch(() => ({}))
+          : {};
+
         if (res.ok && json.success && json.user) {
           setOwnerDetail(json.user);
           updateProfile(json.user);
-        } else if (json.error) {
-          setProfileSaveError(json.error);
+        } else if (res.status === 404 || !contentType.includes('application/json')) {
+          // Static host without /api backend: persist locally
+          updateProfile(localUpdated);
+          setOwnerDetail((prev) => (prev ? { ...prev, ...localUpdated } : prev));
+        } else {
+          setProfileSaveError(json.error || 'Gagal menyimpan pembaruan profil Owner.');
           return;
         }
       } catch {
-        // Keep local update if network offline
+        updateProfile(localUpdated);
+        setOwnerDetail((prev) => (prev ? { ...prev, ...localUpdated } : prev));
       }
+    } else {
+      updateProfile(localUpdated);
+      setOwnerDetail((prev) => (prev ? { ...prev, ...localUpdated } : prev));
     }
 
     setSaved(true);

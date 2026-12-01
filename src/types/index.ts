@@ -7,6 +7,7 @@ export interface User {
   phone: string;
   role: Role;
   avatar?: string;
+  notes?: string;
   createdAt: string;
   passwordUpdatedAt?: string;
   hasPassword?: boolean;

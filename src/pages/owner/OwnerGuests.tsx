@@ -1,6 +1,8 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useVilla } from '../../context/VillaContext';
+import { UserAvatar } from '../../components/common/UserAvatar';
+import { getStoredAccounts, saveStoredAccounts } from '../../services/invitationService';
 import { formatIDR, formatDate, formatDateTime } from '../../utils/format';
 import { Booking } from '../../types';
 import {
@@ -111,8 +113,27 @@ export const OwnerGuests: React.FC = () => {
   const [resetError, setResetError] = useState<string | null>(null);
   const [issuedTempPassword, setIssuedTempPassword] = useState<string | null>(null);
 
+  const loadLocalGuestsFallback = useCallback((): ServerGuestAccount[] => {
+    return getStoredAccounts()
+      .filter((a) => a.user.role === 'GUEST')
+      .map((a) => ({
+        id: a.user.id,
+        name: a.user.name,
+        email: a.user.email,
+        phone: a.user.phone,
+        role: 'GUEST',
+        avatar: a.user.avatar,
+        createdAt: a.user.createdAt,
+        notes: a.user.notes,
+        hasPassword: Boolean(a.password),
+      }));
+  }, []);
+
   const fetchGuestsFromServer = useCallback(async () => {
-    if (!token) return;
+    if (!token) {
+      setServerGuests(loadLocalGuestsFallback());
+      return;
+    }
     setIsLoading(true);
     setFetchError(null);
     try {
@@ -122,6 +143,11 @@ export const OwnerGuests: React.FC = () => {
           Accept: 'application/json',
         },
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.status === 404 || !contentType.includes('application/json')) {
+        setServerGuests(loadLocalGuestsFallback());
+        return;
+      }
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && Array.isArray(json.data)) {
         setServerGuests(json.data);
@@ -129,11 +155,11 @@ export const OwnerGuests: React.FC = () => {
         setFetchError(json.error);
       }
     } catch {
-      setFetchError('Gagal terhubung ke server untuk memuat data akun tamu.');
+      setServerGuests(loadLocalGuestsFallback());
     } finally {
       setIsLoading(false);
     }
-  }, [token]);
+  }, [token, loadLocalGuestsFallback]);
 
   useEffect(() => {
     fetchGuestsFromServer();
@@ -269,15 +295,91 @@ export const OwnerGuests: React.FC = () => {
     setIssuedTempPassword(null);
   };
 
+  const syncGuestAccountToLocalStorage = (updatedUser: ServerGuestAccount, previousEmail: string, newPassword?: string) => {
+    const accounts = getStoredAccounts();
+    const idx = accounts.findIndex(
+      (a) => a.user.id === updatedUser.id || a.user.email.toLowerCase() === previousEmail.toLowerCase()
+    );
+    if (idx !== -1) {
+      accounts[idx] = {
+        user: {
+          ...accounts[idx].user,
+          name: updatedUser.name,
+          email: updatedUser.email,
+          phone: updatedUser.phone,
+          notes: updatedUser.notes,
+          avatar: updatedUser.avatar,
+        },
+        password: newPassword ?? accounts[idx].password,
+      };
+      saveStoredAccounts(accounts);
+    }
+    try {
+      const activeUserRaw = localStorage.getItem('villare_user');
+      if (activeUserRaw) {
+        const activeUser = JSON.parse(activeUserRaw);
+        if (
+          activeUser &&
+          (activeUser.id === updatedUser.id ||
+            activeUser.email?.toLowerCase() === previousEmail.toLowerCase())
+        ) {
+          localStorage.setItem(
+            'villare_user',
+            JSON.stringify({
+              ...activeUser,
+              name: updatedUser.name,
+              email: updatedUser.email,
+              phone: updatedUser.phone,
+              notes: updatedUser.notes,
+            })
+          );
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedGuest || !selectedGuest.isRegisteredAccount || !token) return;
+    if (!selectedGuest || !selectedGuest.isRegisteredAccount) return;
+
+    const cleanName = editName.trim();
+    const cleanEmail = editEmail.trim().toLowerCase();
+    const cleanPhone = editPhone.trim();
+    const cleanNotes = editNotes.trim();
+    const prevEmail = selectedGuest.email;
 
     setProfileError(null);
     setProfileSuccess(null);
     setProfileSaving(true);
 
+    const applyLocalSave = () => {
+      const updatedUser: ServerGuestAccount = {
+        id: selectedGuest.id,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        role: 'GUEST',
+        avatar: selectedGuest.avatar,
+        createdAt: selectedGuest.createdAt || new Date().toISOString(),
+        passwordUpdatedAt: selectedGuest.passwordUpdatedAt,
+        notes: cleanNotes || undefined,
+        hasPassword: selectedGuest.hasPassword,
+      };
+      syncGuestAccountToLocalStorage(updatedUser, prevEmail);
+      setServerGuests((prev) => prev.map((u) => (u.id === selectedGuest.id ? updatedUser : u)));
+      setSelectedGuestKey(cleanEmail);
+      setProfileSuccess('Data kredensial & kontak tamu berhasil diperbarui.');
+      setIsEditingProfile(false);
+    };
+
     try {
+      if (!token) {
+        applyLocalSave();
+        return;
+      }
+
       const res = await fetch(`/api/owner/guests/${selectedGuest.id}`, {
         method: 'PATCH',
         headers: {
@@ -285,16 +387,22 @@ export const OwnerGuests: React.FC = () => {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          name: editName.trim(),
-          email: editEmail.trim().toLowerCase(),
-          phone: editPhone.trim(),
-          notes: editNotes.trim(),
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          notes: cleanNotes,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.status === 404 || !contentType.includes('application/json')) {
+        applyLocalSave();
+        return;
+      }
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         setProfileError(json.error || 'Gagal memperbarui data akun tamu.');
       } else {
+        syncGuestAccountToLocalStorage(json.user, prevEmail);
         setServerGuests((prev) =>
           prev.map((u) => (u.id === selectedGuest.id ? json.user : u))
         );
@@ -305,7 +413,7 @@ export const OwnerGuests: React.FC = () => {
         setIsEditingProfile(false);
       }
     } catch {
-      setProfileError('Gagal menghubungi server.');
+      applyLocalSave();
     } finally {
       setProfileSaving(false);
     }
@@ -313,7 +421,7 @@ export const OwnerGuests: React.FC = () => {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedGuest || !selectedGuest.isRegisteredAccount || !token) return;
+    if (!selectedGuest || !selectedGuest.isRegisteredAccount) return;
 
     const cleanPwd = tempPasswordInput.trim();
     if (cleanPwd.length < 6) {
@@ -323,7 +431,33 @@ export const OwnerGuests: React.FC = () => {
 
     setResetError(null);
     setResetSaving(true);
+
+    const applyLocalPasswordReset = () => {
+      const updatedUser: ServerGuestAccount = {
+        id: selectedGuest.id,
+        name: selectedGuest.name,
+        email: selectedGuest.email,
+        phone: selectedGuest.phone,
+        role: 'GUEST',
+        avatar: selectedGuest.avatar,
+        createdAt: selectedGuest.createdAt || new Date().toISOString(),
+        passwordUpdatedAt: new Date().toISOString(),
+        notes: selectedGuest.notes,
+        hasPassword: true,
+      };
+      syncGuestAccountToLocalStorage(updatedUser, selectedGuest.email, cleanPwd);
+      setServerGuests((prev) => prev.map((u) => (u.id === selectedGuest.id ? updatedUser : u)));
+      setIssuedTempPassword(cleanPwd);
+      setTempPasswordInput('');
+      setShowResetForm(false);
+    };
+
     try {
+      if (!token) {
+        applyLocalPasswordReset();
+        return;
+      }
+
       const res = await fetch(`/api/owner/guests/${selectedGuest.id}/reset-password`, {
         method: 'POST',
         headers: {
@@ -332,10 +466,16 @@ export const OwnerGuests: React.FC = () => {
         },
         body: JSON.stringify({ newPassword: cleanPwd }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.status === 404 || !contentType.includes('application/json')) {
+        applyLocalPasswordReset();
+        return;
+      }
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         setResetError(json.error || 'Gagal menetapkan password sementara.');
       } else {
+        syncGuestAccountToLocalStorage(json.user, selectedGuest.email, cleanPwd);
         setServerGuests((prev) =>
           prev.map((u) => (u.id === selectedGuest.id ? json.user : u))
         );
@@ -344,7 +484,7 @@ export const OwnerGuests: React.FC = () => {
         setShowResetForm(false);
       }
     } catch {
-      setResetError('Gagal menghubungi server.');
+      applyLocalPasswordReset();
     } finally {
       setResetSaving(false);
     }
@@ -466,17 +606,13 @@ export const OwnerGuests: React.FC = () => {
                   <tr key={g.key} className="hover:bg-neutral-50 transition-colors">
                     <td className="py-4 px-6">
                       <div className="flex items-center gap-3">
-                        {g.avatar ? (
-                          <img
-                            src={g.avatar}
-                            alt={g.name}
-                            className="w-9 h-9 rounded-full object-cover border border-[#EAE0CD] shrink-0"
-                          />
-                        ) : (
-                          <div className="w-9 h-9 rounded-full bg-[#FAF8F5] text-[#B8935A] border border-[#EAE0CD] flex items-center justify-center font-bold text-xs shrink-0">
-                            {g.name.charAt(0).toUpperCase()}
-                          </div>
-                        )}
+                        <UserAvatar
+                          name={g.name}
+                          avatar={g.avatar}
+                          size="lg"
+                          className="w-9 h-9 text-xs"
+                          borderClassName="border border-[#EAE0CD]"
+                        />
                         <div>
                           <div className="flex items-center gap-2">
                             <p className="font-semibold text-neutral-900">{g.name}</p>
@@ -587,17 +723,13 @@ export const OwnerGuests: React.FC = () => {
             {/* Modal Header */}
             <div className="sticky top-0 bg-white z-10 px-6 sm:px-8 py-5 border-b border-neutral-100 flex items-center justify-between">
               <div className="flex items-center gap-3.5">
-                {selectedGuest.avatar ? (
-                  <img
-                    src={selectedGuest.avatar}
-                    alt={selectedGuest.name}
-                    className="w-11 h-11 rounded-full object-cover border border-[#B8935A]"
-                  />
-                ) : (
-                  <div className="w-11 h-11 rounded-full bg-[#19201E] text-[#B8935A] flex items-center justify-center font-serif text-lg font-bold">
-                    {selectedGuest.name.charAt(0).toUpperCase()}
-                  </div>
-                )}
+                <UserAvatar
+                  name={selectedGuest.name}
+                  avatar={selectedGuest.avatar}
+                  size="lg"
+                  className="w-11 h-11 text-lg font-serif"
+                  borderClassName="border border-[#B8935A]"
+                />
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="font-serif text-xl font-semibold text-[#19201E]">

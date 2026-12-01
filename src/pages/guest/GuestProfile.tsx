@@ -31,7 +31,7 @@ export const GuestProfile: React.FC = () => {
     setPhone(user.phone || '');
     setAvatar(user.avatar || '');
     setAvatarPreview(user.avatar || '');
-  }, [user?.id, user?.avatar]);
+  }, [user?.id, user?.name, user?.email, user?.phone, user?.avatar]);
 
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     setPhotoError(null);
@@ -112,16 +112,21 @@ export const GuestProfile: React.FC = () => {
             avatar: avatar || '',
           }),
         });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        const isStaticNoApi = res.status === 404 || !contentType.includes('application/json');
+        const json = contentType.includes('application/json')
+          ? await res.json().catch(() => ({}))
+          : {};
+
+        if (!res.ok && !isStaticNoApi) {
           setProfileError(json.error || 'Gagal menyimpan pembaruan profil.');
           return;
         }
-        if (json.user) {
+        if (res.ok && json.user) {
           nextUserData = json.user;
         }
 
-        if (trimmedCurrent && trimmedNew) {
+        if (trimmedCurrent && trimmedNew && !isStaticNoApi) {
           const pwdRes = await fetch('/api/users/me/change-password', {
             method: 'POST',
             headers: {
@@ -133,8 +138,11 @@ export const GuestProfile: React.FC = () => {
               newPassword: trimmedNew,
             }),
           });
-          const pwdJson = await pwdRes.json().catch(() => ({}));
-          if (!pwdRes.ok || !pwdJson.success) {
+          const pwdContentType = pwdRes.headers.get('content-type') || '';
+          const pwdJson = pwdContentType.includes('application/json')
+            ? await pwdRes.json().catch(() => ({}))
+            : {};
+          if (!pwdRes.ok && pwdRes.status !== 404 && pwdContentType.includes('application/json')) {
             updateProfile(nextUserData);
             setProfileError(pwdJson.error || 'Profil tersimpan, namun gagal memperbarui kata sandi.');
             return;
