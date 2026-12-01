@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useVilla } from '../context/VillaContext';
+import { UserAvatar } from '../components/common/UserAvatar';
 import { Home, Compass, CalendarCheck, CreditCard, User, LogOut, Bell } from 'lucide-react';
 
 export const GuestLayout: React.FC = () => {
@@ -64,17 +65,12 @@ export const GuestLayout: React.FC = () => {
 
           <div className="flex items-center gap-3">
             <Link to="/guest/profile" className="flex items-center gap-2 group">
-              {user?.avatar ? (
-                <img
-                  src={user.avatar}
-                  alt={user.name}
-                  className="w-8 h-8 rounded-full object-cover border border-[#DDD7CC]"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-[#B8935A] text-white flex items-center justify-center font-bold text-xs">
-                  {user?.name.charAt(0) || 'G'}
-                </div>
-              )}
+              <UserAvatar
+                name={user?.name || 'Guest'}
+                avatar={user?.avatar}
+                size="md"
+                borderClassName="border border-[#DDD7CC]"
+              />
               <span className="text-xs font-semibold text-neutral-800 hidden sm:inline group-hover:text-[#B8935A] transition-colors">
                 Halo, {user?.name.split(' ')[0]}
               </span>

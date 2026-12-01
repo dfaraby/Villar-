@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { signInWithPopup, signOut, onAuthStateChanged } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase.ts';
 import { User, Role, OwnerInvitation } from '../types';
@@ -115,6 +115,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, []);
 
+  const hydratedTokenRef = useRef<string | null>(null);
+
   // Sync storage whenever user changes (never persist Firebase ID token in localStorage)
   useEffect(() => {
     if (user) {
@@ -127,12 +129,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('villare_auth_token');
       }
     } else {
+      hydratedTokenRef.current = null;
       localStorage.removeItem('villare_user');
       localStorage.removeItem('villare_auth_token');
       localStorage.removeItem('villare_temp_cache');
       setToken(null);
     }
   }, [user, isFirebaseSession]);
+
+  // Hydrate latest profile (including avatar) from Cloud SQL when session token is active
+  useEffect(() => {
+    if (!token || !user) return;
+    if (hydratedTokenRef.current === token) return;
+    hydratedTokenRef.current = token;
+
+    let active = true;
+    fetch('/api/users/me', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+    })
+      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
+      .then(({ ok, json }) => {
+        if (!active || !ok || !json.success || !json.user) return;
+        setUser((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev, ...json.user, role: prev.role };
+          if (
+            prev.name === next.name &&
+            prev.email === next.email &&
+            prev.phone === next.phone &&
+            prev.avatar === next.avatar &&
+            prev.passwordUpdatedAt === next.passwordUpdatedAt
+          ) {
+            return prev;
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        // Keep cached user if server unreachable
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [token, user]);
 
   const hasRole = useCallback((requiredRole: Role): boolean => {
     return !!user && user.role === requiredRole;
@@ -391,6 +434,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (user) {
       const sanitized = { ...data };
       delete sanitized.role;
+      if ('avatar' in sanitized && !sanitized.avatar) {
+        sanitized.avatar = undefined;
+      }
 
       const updated = { ...user, ...sanitized, role: user.role };
       setUser(updated);

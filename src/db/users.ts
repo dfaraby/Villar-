@@ -236,7 +236,7 @@ export async function updateUserProfileByUid(
     if (typeof updates.name === 'string') setPayload.name = updates.name.trim();
     if (typeof updates.email === 'string') setPayload.email = updates.email.trim().toLowerCase();
     if (typeof updates.phone === 'string') setPayload.phone = updates.phone.trim();
-    if (typeof updates.avatar === 'string') setPayload.avatar = updates.avatar;
+    if (typeof updates.avatar === 'string') setPayload.avatar = updates.avatar.trim() || null;
     if (typeof updates.notes === 'string') setPayload.notes = updates.notes.trim() || null;
 
     const [updated] = await db

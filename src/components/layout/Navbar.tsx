@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { UserAvatar } from '../common/UserAvatar';
 import {
   Menu,
   X,
@@ -104,9 +105,12 @@ export const Navbar: React.FC = () => {
                   onClick={() => setUserDropdownOpen(!userDropdownOpen)}
                   className="flex items-center gap-2.5 px-3 py-1.5 text-xs font-medium text-[#19201E] bg-[#F2EFE9] hover:bg-[#EAE5DC] rounded-lg border border-[#DDD7CC] transition-colors"
                 >
-                  <div className="w-6 h-6 rounded-full bg-[#B8935A] text-white flex items-center justify-center text-[11px] font-bold">
-                    {user.name.charAt(0)}
-                  </div>
+                  <UserAvatar
+                    name={user.name}
+                    avatar={user.avatar}
+                    size="xs"
+                    borderClassName="border border-[#B8935A]"
+                  />
                   <span className="max-w-[120px] truncate">{user.name}</span>
                   <span className={`text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded font-bold ${
                     user.role === 'OWNER'
@@ -123,10 +127,18 @@ export const Navbar: React.FC = () => {
                     className="absolute right-0 mt-2 w-64 bg-white border border-[#EAE8E2] rounded-2xl shadow-xl py-2 z-50 animate-in fade-in zoom-in-95 duration-150"
                     onMouseLeave={() => setUserDropdownOpen(false)}
                   >
-                    <div className="px-4 py-2.5 border-b border-neutral-100 bg-[#FAF9F6] rounded-t-2xl">
-                      <p className="text-[10px] uppercase font-bold text-neutral-400">Masuk sebagai ({user.role})</p>
-                      <p className="text-sm font-semibold text-neutral-900 truncate">{user.name}</p>
-                      <p className="text-xs text-neutral-400 truncate">{user.email}</p>
+                    <div className="px-4 py-2.5 border-b border-neutral-100 bg-[#FAF9F6] rounded-t-2xl flex items-center gap-3">
+                      <UserAvatar
+                        name={user.name}
+                        avatar={user.avatar}
+                        size="lg"
+                        borderClassName="border border-[#B8935A]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[10px] uppercase font-bold text-neutral-400">Masuk sebagai ({user.role})</p>
+                        <p className="text-sm font-semibold text-neutral-900 truncate">{user.name}</p>
+                        <p className="text-xs text-neutral-400 truncate">{user.email}</p>
+                      </div>
                     </div>
 
                     {/* OWNER Dropdown Links */}
@@ -254,7 +266,21 @@ export const Navbar: React.FC = () => {
           </div>
 
           {/* Mobile Menu Button */}
-          <div className="flex lg:hidden items-center gap-2">
+          <div className="flex lg:hidden items-center gap-2.5">
+            {user && (
+              <Link
+                to={user.role === 'OWNER' ? '/owner/settings' : '/guest/profile'}
+                className="sm:hidden flex items-center"
+                aria-label="Profil Akun"
+              >
+                <UserAvatar
+                  name={user.name}
+                  avatar={user.avatar}
+                  size="sm"
+                  borderClassName="border border-[#B8935A]"
+                />
+              </Link>
+            )}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="p-2 text-[#19201E] hover:bg-[#F2EFE9] rounded-lg transition-colors"
@@ -286,9 +312,17 @@ export const Navbar: React.FC = () => {
             <div className="pt-4 border-t border-[#EAE8E2] flex flex-col gap-2">
               {user ? (
                 <>
-                  <div className="p-3 bg-[#FAF8F5] rounded-xl border border-[#EAE0CD] text-xs space-y-1">
-                    <p className="font-semibold text-neutral-900">{user.name}</p>
-                    <p className="text-[11px] text-neutral-500">Peran: <strong className="text-[#8C734B]">{user.role}</strong></p>
+                  <div className="p-3 bg-[#FAF8F5] rounded-xl border border-[#EAE0CD] text-xs flex items-center gap-3">
+                    <UserAvatar
+                      name={user.name}
+                      avatar={user.avatar}
+                      size="lg"
+                      borderClassName="border border-[#B8935A]"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-semibold text-neutral-900 truncate">{user.name}</p>
+                      <p className="text-[11px] text-neutral-500">Peran: <strong className="text-[#8C734B]">{user.role}</strong></p>
+                    </div>
                   </div>
 
                   <Link

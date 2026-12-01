@@ -1,21 +1,37 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { User, Mail, Phone, Lock, Save, CheckCircle2, Camera, Trash2, AlertCircle } from 'lucide-react';
 
 export const GuestProfile: React.FC = () => {
-  const { user, updateProfile } = useAuth();
+  const { user, token, updateProfile } = useAuth();
 
   const [name, setName] = useState(user?.name || '');
   const [email, setEmail] = useState(user?.email || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [avatar, setAvatar] = useState<string>(user?.avatar || '');
   const [avatarPreview, setAvatarPreview] = useState<string>(user?.avatar || '');
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [avatarPreview]);
+
+  useEffect(() => {
+    if (!user) return;
+    setName(user.name || '');
+    setEmail(user.email || '');
+    setPhone(user.phone || '');
+    setAvatar(user.avatar || '');
+    setAvatarPreview(user.avatar || '');
+  }, [user?.id, user?.avatar]);
 
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     setPhotoError(null);
@@ -61,18 +77,90 @@ export const GuestProfile: React.FC = () => {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateProfile({
-      name,
-      email,
-      phone,
-      avatar: avatar || undefined,
-    });
-    setSaved(true);
-    setCurrentPassword('');
-    setNewPassword('');
-    setTimeout(() => setSaved(false), 3000);
+    setProfileError(null);
+    setSaved(false);
+
+    const trimmedCurrent = currentPassword.trim();
+    const trimmedNew = newPassword.trim();
+    if ((trimmedCurrent && !trimmedNew) || (!trimmedCurrent && trimmedNew)) {
+      setProfileError('Untuk mengubah kata sandi, harap isi Kata Sandi Lama dan Kata Sandi Baru.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      let nextUserData = {
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        phone: phone.trim(),
+        avatar: avatar || undefined,
+      };
+
+      if (token) {
+        const res = await fetch('/api/users/me', {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            name: nextUserData.name,
+            email: nextUserData.email,
+            phone: nextUserData.phone,
+            avatar: avatar || '',
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setProfileError(json.error || 'Gagal menyimpan pembaruan profil.');
+          return;
+        }
+        if (json.user) {
+          nextUserData = json.user;
+        }
+
+        if (trimmedCurrent && trimmedNew) {
+          const pwdRes = await fetch('/api/users/me/change-password', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              currentPassword: trimmedCurrent,
+              newPassword: trimmedNew,
+            }),
+          });
+          const pwdJson = await pwdRes.json().catch(() => ({}));
+          if (!pwdRes.ok || !pwdJson.success) {
+            updateProfile(nextUserData);
+            setProfileError(pwdJson.error || 'Profil tersimpan, namun gagal memperbarui kata sandi.');
+            return;
+          }
+        }
+      }
+
+      updateProfile(nextUserData);
+      setSaved(true);
+      setCurrentPassword('');
+      setNewPassword('');
+      setTimeout(() => setSaved(false), 3000);
+    } catch {
+      updateProfile({
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        phone: phone.trim(),
+        avatar: avatar || undefined,
+      });
+      setSaved(true);
+      setCurrentPassword('');
+      setNewPassword('');
+      setTimeout(() => setSaved(false), 3000);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -93,10 +181,10 @@ export const GuestProfile: React.FC = () => {
         </div>
       )}
 
-      {photoError && (
+      {(photoError || profileError) && (
         <div className="p-4 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-2xl flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-          <span>{photoError}</span>
+          <span>{photoError || profileError}</span>
         </div>
       )}
 
@@ -105,15 +193,17 @@ export const GuestProfile: React.FC = () => {
           {/* Avatar Management Section */}
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 pb-6 border-b border-neutral-100">
             <div className="relative group shrink-0">
-              {avatarPreview ? (
+              {avatarPreview && !avatarLoadError ? (
                 <img
                   src={avatarPreview}
                   alt={name}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarLoadError(true)}
                   className="w-24 h-24 rounded-full object-cover border-2 border-[#B8935A] shadow-md"
                 />
               ) : (
                 <div className="w-24 h-24 rounded-full bg-[#FAF8F5] text-[#B8935A] border-2 border-[#EAE0CD] flex items-center justify-center font-bold font-serif text-3xl shadow-sm">
-                  {name.charAt(0) || 'G'}
+                  {name.charAt(0).toUpperCase() || 'G'}
                 </div>
               )}
 
@@ -260,10 +350,11 @@ export const GuestProfile: React.FC = () => {
           <div className="flex justify-end pt-2">
             <button
               type="submit"
-              className="px-6 py-2.5 bg-[#19201E] hover:bg-[#B8935A] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-all shadow-md flex items-center gap-2"
+              disabled={saving}
+              className="px-6 py-2.5 bg-[#19201E] hover:bg-[#B8935A] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-all shadow-md flex items-center gap-2 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
-              <span>Simpan Profil & Foto</span>
+              <span>{saving ? 'Menyimpan...' : 'Simpan Profil & Foto'}</span>
             </button>
           </div>
         </form>

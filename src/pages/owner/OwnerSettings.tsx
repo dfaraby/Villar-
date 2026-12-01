@@ -52,6 +52,7 @@ export const OwnerSettings: React.FC = () => {
   const [phone, setPhone] = useState(user?.phone || '+62 812-9876-5432');
   const [avatar, setAvatar] = useState<string>(user?.avatar || '');
   const [avatarPreview, setAvatarPreview] = useState<string>(user?.avatar || '');
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
 
   const [businessName, setBusinessName] = useState('PT Villaré Hospitality Indonesia');
@@ -81,6 +82,10 @@ export const OwnerSettings: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    setAvatarLoadError(false);
+  }, [avatarPreview]);
+
+  useEffect(() => {
     if (!token) return;
     let active = true;
     fetch('/api/users/me', {
@@ -93,6 +98,10 @@ export const OwnerSettings: React.FC = () => {
       .then(({ ok, json }) => {
         if (active && ok && json.success && json.user) {
           setOwnerDetail(json.user);
+          if (json.user.avatar && !avatarPreview) {
+            setAvatar(json.user.avatar);
+            setAvatarPreview(json.user.avatar);
+          }
         }
       })
       .catch(() => {
@@ -166,12 +175,13 @@ export const OwnerSettings: React.FC = () => {
             name: name.trim(),
             email: email.trim().toLowerCase(),
             phone: phone.trim(),
-            avatar: avatar || undefined,
+            avatar: avatar || '',
           }),
         });
         const json = await res.json().catch(() => ({}));
         if (res.ok && json.success && json.user) {
           setOwnerDetail(json.user);
+          updateProfile(json.user);
         } else if (json.error) {
           setProfileSaveError(json.error);
           return;
@@ -285,15 +295,17 @@ export const OwnerSettings: React.FC = () => {
           {/* Photo Management */}
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5 pb-4 border-b border-neutral-100">
             <div className="relative group shrink-0">
-              {avatarPreview ? (
+              {avatarPreview && !avatarLoadError ? (
                 <img
                   src={avatarPreview}
                   alt={name}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarLoadError(true)}
                   className="w-20 h-20 rounded-full object-cover border-2 border-[#B8935A] shadow-md"
                 />
               ) : (
                 <div className="w-20 h-20 rounded-full bg-[#FAF8F5] text-[#B8935A] border-2 border-[#EAE0CD] flex items-center justify-center font-bold font-serif text-2xl shadow-sm">
-                  {name.charAt(0) || 'B'}
+                  {name.charAt(0).toUpperCase() || 'B'}
                 </div>
               )}
               <button

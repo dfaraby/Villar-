@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useVilla } from '../context/VillaContext';
+import { UserAvatar } from '../components/common/UserAvatar';
 import {
   LayoutDashboard,
   Building2,
@@ -134,17 +135,12 @@ export const OwnerLayout: React.FC = () => {
 
           <div className="flex items-center justify-between pt-2 px-2 border-t border-[#242E2B]/60">
             <div className="flex items-center gap-2.5 overflow-hidden">
-              {user?.avatar ? (
-                <img
-                  src={user.avatar}
-                  alt={user.name}
-                  className="w-8 h-8 rounded-full object-cover border border-[#B8935A]"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-[#B8935A] text-white flex items-center justify-center font-bold text-xs shrink-0">
-                  {user?.name.charAt(0) || 'B'}
-                </div>
-              )}
+              <UserAvatar
+                name={user?.name || 'Owner'}
+                avatar={user?.avatar}
+                size="md"
+                borderClassName="border border-[#B8935A]"
+              />
               <div className="truncate">
                 <p className="text-xs font-medium text-white truncate">{user?.name || 'Owner'}</p>
                 <p className="text-[10px] text-[#8C8474]">OWNER</p>
@@ -243,14 +239,20 @@ export const OwnerLayout: React.FC = () => {
 
             <div className="h-6 w-px bg-neutral-200" />
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-neutral-800 hidden sm:inline">
+            <Link to="/owner/settings" className="flex items-center gap-2 group">
+              <UserAvatar
+                name={user?.name || 'Owner'}
+                avatar={user?.avatar}
+                size="sm"
+                borderClassName="border border-[#DDD7CC]"
+              />
+              <span className="text-xs font-semibold text-neutral-800 hidden sm:inline group-hover:text-[#B8935A] transition-colors">
                 {user?.name}
               </span>
               <span className="px-2 py-0.5 text-[10px] uppercase font-bold text-[#8C734B] bg-[#F7F2E7] rounded">
                 Owner
               </span>
-            </div>
+            </Link>
           </div>
         </header>
 

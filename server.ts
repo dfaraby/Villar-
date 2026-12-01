@@ -39,7 +39,7 @@ export function sha256(text: string): string {
 
 async function createApp() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '10mb' }));
 
   // CORS headers (same-origin only; never allow wildcard on authenticated routes)
   app.use((req, res, next) => {
@@ -797,11 +797,26 @@ async function createApp() {
         }
       }
 
+      let validatedAvatar: string | undefined = undefined;
+      if (typeof body.avatar === 'string') {
+        const cleanAvatar = body.avatar.trim();
+        if (
+          cleanAvatar === '' ||
+          /^https?:\/\//i.test(cleanAvatar) ||
+          cleanAvatar.startsWith('/images/') ||
+          /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(cleanAvatar)
+        ) {
+          validatedAvatar = cleanAvatar;
+        } else {
+          return res.status(400).json({ error: 'Format foto profil tidak valid.' });
+        }
+      }
+
       const updated = await updateUserProfileByUid(user.uid, {
         name: typeof body.name === 'string' ? body.name : undefined,
         email: typeof body.email === 'string' ? body.email : undefined,
         phone: typeof body.phone === 'string' ? body.phone : undefined,
-        avatar: typeof body.avatar === 'string' ? body.avatar : undefined,
+        avatar: validatedAvatar,
       });
 
       if (!updated) {
