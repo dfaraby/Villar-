@@ -137,45 +137,68 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user, isFirebaseSession]);
 
-  // Hydrate latest profile (including avatar) from Cloud SQL when session token is active
+  // Hydrate latest profile (including name & avatar) from Cloud SQL when session token is active
+  const syncUserFromServer = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch('/api/users/me', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.includes('application/json')) return;
+      const json = await res.json().catch(() => null);
+      if (!json?.success || !json.user) return;
+      setUser((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, ...json.user, role: prev.role };
+        if (
+          prev.name === next.name &&
+          prev.email === next.email &&
+          prev.phone === next.phone &&
+          prev.avatar === next.avatar &&
+          prev.passwordUpdatedAt === next.passwordUpdatedAt
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    } catch {
+      // Keep cached user if server unreachable
+    }
+  }, [token]);
+
   useEffect(() => {
     if (!token || !user) return;
-    if (hydratedTokenRef.current === token) return;
-    hydratedTokenRef.current = token;
+    if (hydratedTokenRef.current !== token) {
+      hydratedTokenRef.current = token;
+      void syncUserFromServer();
+    }
+  }, [token, user, syncUserFromServer]);
 
-    let active = true;
-    fetch('/api/users/me', {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-      },
-    })
-      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
-      .then(({ ok, json }) => {
-        if (!active || !ok || !json.success || !json.user) return;
-        setUser((prev) => {
-          if (!prev) return prev;
-          const next = { ...prev, ...json.user, role: prev.role };
-          if (
-            prev.name === next.name &&
-            prev.email === next.email &&
-            prev.phone === next.phone &&
-            prev.avatar === next.avatar &&
-            prev.passwordUpdatedAt === next.passwordUpdatedAt
-          ) {
-            return prev;
-          }
-          return next;
-        });
-      })
-      .catch(() => {
-        // Keep cached user if server unreachable
-      });
+  useEffect(() => {
+    if (!token) return;
+    const handleFocusOrVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncUserFromServer();
+      }
+    };
+    window.addEventListener('focus', handleFocusOrVisibility);
+    document.addEventListener('visibilitychange', handleFocusOrVisibility);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncUserFromServer();
+      }
+    }, 20000);
 
     return () => {
-      active = false;
+      window.removeEventListener('focus', handleFocusOrVisibility);
+      document.removeEventListener('visibilitychange', handleFocusOrVisibility);
+      window.clearInterval(intervalId);
     };
-  }, [token, user]);
+  }, [token, syncUserFromServer]);
 
   const hasRole = useCallback((requiredRole: Role): boolean => {
     return !!user && user.role === requiredRole;

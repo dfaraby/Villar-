@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import { useAuth } from './AuthContext';
 import {
   Property,
   Unit,
@@ -102,6 +103,11 @@ const normalizeImages = (imgs?: string[]): string[] =>
   Array.isArray(imgs) ? imgs.filter(Boolean).map(normalizeImageUrl) : [];
 
 export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { token, user } = useAuth();
+  const [publicBookedRanges, setPublicBookedRanges] = useState<
+    { unitId: string; checkIn: string; checkOut: string }[]
+  >([]);
+  const isFetchingRef = useRef(false);
   const [properties, setProperties] = useState<Property[]>(() => {
     const saved = localStorage.getItem('villare_properties');
     if (saved) {
@@ -318,6 +324,116 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setNotifications((prev) => [newNotif, ...prev]);
   };
 
+  // Sync with Cloud SQL backend on mount, auth change, tab focus, and background interval
+  const refreshFromServer = useCallback(async () => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
+    try {
+      const catRes = await fetch('/api/catalog', { headers: { Accept: 'application/json' } });
+      const catType = catRes.headers.get('content-type') || '';
+      if (catRes.ok && catType.includes('application/json')) {
+        const catJson = await catRes.json().catch(() => null);
+        if (catJson?.success) {
+          if (Array.isArray(catJson.properties)) {
+            setProperties(
+              catJson.properties.map((p: Property) => ({
+                ...p,
+                images: normalizeImages(p.images),
+              }))
+            );
+          }
+          if (Array.isArray(catJson.units)) {
+            setUnits(
+              catJson.units.map((u: Unit) => ({
+                ...u,
+                images: normalizeImages(u.images),
+              }))
+            );
+          }
+          if (Array.isArray(catJson.reviews)) {
+            setReviews(catJson.reviews);
+          }
+          if (Array.isArray(catJson.bookedRanges)) {
+            setPublicBookedRanges(catJson.bookedRanges);
+          }
+        }
+      }
+
+      if (token) {
+        const opRes = await fetch('/api/operational-state', {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+        });
+        const opType = opRes.headers.get('content-type') || '';
+        if (opRes.ok && opType.includes('application/json')) {
+          const opJson = await opRes.json().catch(() => null);
+          if (opJson?.success) {
+            if (Array.isArray(opJson.bookings)) setBookings(opJson.bookings);
+            if (Array.isArray(opJson.payments)) setPayments(opJson.payments);
+            if (Array.isArray(opJson.notifications)) setNotifications(opJson.notifications);
+            if (Array.isArray(opJson.auditLogs) && user?.role === 'OWNER') {
+              setAuditLogs(opJson.auditLogs);
+            }
+          }
+        }
+      }
+    } catch {
+      // Keep cached state if offline
+    } finally {
+      isFetchingRef.current = false;
+    }
+  }, [token, user?.role]);
+
+  useEffect(() => {
+    refreshFromServer();
+  }, [refreshFromServer]);
+
+  useEffect(() => {
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshFromServer();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshFromServer();
+      }
+    }, 15000);
+
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [refreshFromServer]);
+
+  const apiMutate = useCallback(
+    async (url: string, method: string, body?: unknown) => {
+      if (!token) return null;
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        return await res.json().catch(() => null);
+      } catch {
+        return null;
+      }
+    },
+    [token]
+  );
+
   // Property Actions
   const addProperty = (data: Omit<Property, 'id' | 'slug' | 'rating' | 'reviewCount'>) => {
     const id = `prop-${Date.now()}`;
@@ -331,6 +447,11 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     setProperties((prev) => [newProp, ...prev]);
     addAuditLog('CREATE_PROPERTY', `Property ${newProp.name}`, 'Owner', `Menambahkan properti ${newProp.name}`);
+    void apiMutate('/api/properties', 'POST', { ...data, id }).then((json) => {
+      if (json?.success && json.property) {
+        setProperties((prev) => prev.map((p) => (p.id === id ? json.property : p)));
+      }
+    });
   };
 
   const updateProperty = (id: string, updates: Partial<Property>) => {
@@ -338,15 +459,22 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
     );
     addAuditLog('UPDATE_PROPERTY', `Property #${id}`, 'Owner', 'Memperbarui data properti');
+    void apiMutate(`/api/properties/${encodeURIComponent(id)}`, 'PATCH', updates).then((json) => {
+      if (json?.success && json.property) {
+        setProperties((prev) => prev.map((p) => (p.id === id ? json.property : p)));
+      }
+    });
   };
 
   const deleteProperty = (id: string) => {
     setProperties((prev) => prev.filter((p) => p.id !== id));
     addAuditLog('DELETE_PROPERTY', `Property #${id}`, 'Owner', 'Menghapus properti');
+    void apiMutate(`/api/properties/${encodeURIComponent(id)}`, 'DELETE');
   };
 
   // Unit Actions
   const addUnit = (data: Omit<Unit, 'id' | 'propertyName' | 'propertyLocation'>) => {
+    const id = `unit-${Date.now()}`;
     const prop = properties.find((p) => p.id === data.propertyId);
     const validImages = Array.isArray(data.images) && data.images.filter(Boolean).length > 0
       ? normalizeImages(data.images)
@@ -354,13 +482,18 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const newUnit: Unit = {
       ...data,
-      id: `unit-${Date.now()}`,
+      id,
       propertyName: prop?.name || 'Villaré Villa',
       propertyLocation: prop?.location || 'Bogor',
       images: validImages,
     };
     setUnits((prev) => [newUnit, ...prev]);
     addAuditLog('CREATE_UNIT', `Unit ${newUnit.name}`, 'Owner', `Menambahkan unit di ${newUnit.propertyName}`);
+    void apiMutate('/api/units', 'POST', { ...data, id, images: validImages }).then((json) => {
+      if (json?.success && json.unit) {
+        setUnits((prev) => prev.map((u) => (u.id === id ? json.unit : u)));
+      }
+    });
   };
 
   const updateUnit = (id: string, updates: Partial<Unit>) => {
@@ -382,11 +515,17 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       })
     );
     addAuditLog('UPDATE_UNIT', `Unit #${id}`, 'Owner', 'Memperbarui data unit');
+    void apiMutate(`/api/units/${encodeURIComponent(id)}`, 'PATCH', updates).then((json) => {
+      if (json?.success && json.unit) {
+        setUnits((prev) => prev.map((u) => (u.id === id ? json.unit : u)));
+      }
+    });
   };
 
   const deleteUnit = (id: string) => {
     setUnits((prev) => prev.filter((u) => u.id !== id));
     addAuditLog('DELETE_UNIT', `Unit #${id}`, 'Owner', 'Menghapus unit');
+    void apiMutate(`/api/units/${encodeURIComponent(id)}`, 'DELETE');
   };
 
   // Availability Check to strictly prevent double booking
@@ -401,26 +540,34 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (start >= end) return false;
 
-    // Check for conflicting active bookings for this unit
     const conflicting = bookings.some((b) => {
       if (b.unitId !== unitId) return false;
       if (excludeBookingId && b.id === excludeBookingId) return false;
-      // If cancelled or rejected, it does not block the dates
       if (b.bookingStatus === 'Cancelled' || b.bookingStatus === 'Rejected') return false;
       if (b.paymentStatus === 'Expired' || b.paymentStatus === 'Failed') return false;
 
       const bStart = new Date(b.checkIn).getTime();
       const bEnd = new Date(b.checkOut).getTime();
-
-      // Dates overlap if: start < bEnd && end > bStart
       return start < bEnd && end > bStart;
     });
 
-    return !conflicting;
+    if (conflicting) return false;
+
+    if (!excludeBookingId && publicBookedRanges.length > 0) {
+      const publicConflict = publicBookedRanges.some((r) => {
+        if (r.unitId !== unitId) return false;
+        const bStart = new Date(r.checkIn).getTime();
+        const bEnd = new Date(r.checkOut).getTime();
+        return start < bEnd && end > bStart;
+      });
+      if (publicConflict) return false;
+    }
+
+    return true;
   };
 
   const getUnitBookedDates = (unitId: string) => {
-    return bookings
+    const ownRanges = bookings
       .filter(
         (b) =>
           b.unitId === unitId &&
@@ -430,6 +577,17 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           b.paymentStatus !== 'Failed'
       )
       .map((b) => ({ checkIn: b.checkIn, checkOut: b.checkOut }));
+
+    const merged = [...ownRanges];
+    for (const r of publicBookedRanges) {
+      if (
+        r.unitId === unitId &&
+        !merged.some((m) => m.checkIn === r.checkIn && m.checkOut === r.checkOut)
+      ) {
+        merged.push({ checkIn: r.checkIn, checkOut: r.checkOut });
+      }
+    }
+    return merged;
   };
 
   // Booking Actions
@@ -517,6 +675,21 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     addAuditLog('CREATE_BOOKING', `Booking #${newBooking.id}`, data.guestName, `Membuat pemesanan baru di ${newBooking.unitName}`);
     addNotification('Pemesanan Baru Masuk', `${data.guestName} memesan ${newBooking.unitName} (${newBooking.checkIn} s/d ${newBooking.checkOut})`, 'booking', `/owner/bookings`);
+
+    void apiMutate('/api/bookings', 'POST', {
+      ...data,
+      id: bookingId,
+      paymentId,
+    }).then((json) => {
+      if (json?.success) {
+        if (json.booking) {
+          setBookings((prev) => prev.map((b) => (b.id === bookingId ? json.booking : b)));
+        }
+        if (json.payment) {
+          setPayments((prev) => prev.map((p) => (p.id === paymentId ? json.payment : p)));
+        }
+      }
+    });
 
     return { success: true, booking: newBooking };
   };
@@ -617,6 +790,25 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addAuditLog('UPDATE_BOOKING_STATUS', `Booking #${id}`, actorName, `Mengubah status booking menjadi ${status}`);
       addNotification('Status Booking Diperbarui', `Booking #${id} diubah statusnya menjadi ${status}`, 'booking', '/owner/bookings');
     }
+
+    void apiMutate(`/api/bookings/${encodeURIComponent(id)}/status`, 'PATCH', {
+      status,
+      actorName,
+    }).then((json) => {
+      if (json?.success) {
+        if (json.booking) {
+          setBookings((prev) => prev.map((b) => (b.id === id ? json.booking : b)));
+        }
+        if (json.payment) {
+          setPayments((prev) => {
+            const exists = prev.some((p) => p.id === json.payment.id);
+            return exists
+              ? prev.map((p) => (p.id === json.payment.id ? json.payment : p))
+              : [json.payment, ...prev];
+          });
+        }
+      }
+    });
   };
 
   const cancelBooking = (id: string, reason?: string) => {
@@ -633,6 +825,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       )
     );
     addAuditLog('CANCEL_BOOKING', `Booking #${id}`, 'Guest / Owner', `Pembatalan booking. Alasan: ${reason || 'Tidak disebutkan'}`);
+    void apiMutate(`/api/bookings/${encodeURIComponent(id)}/cancel`, 'POST', { reason });
   };
 
   // Payment processing - User submits payment/transfer proof
@@ -646,9 +839,6 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       throw new Error('Booking tidak ditemukan.');
     }
 
-    // STRICT OWNER ACC REQUIREMENT:
-    // Every payment/transfer submitted by guest must enter 'Waiting Verification'.
-    // The Owner must review and approve (ACC) before status becomes 'Paid' and ticket invoice is issued.
     const status: PaymentStatus = 'Waiting Verification';
     const paymentId = `pay-${Date.now()}`;
     const payment: Payment = {
@@ -684,7 +874,6 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return [payment, ...prev];
     });
 
-    // Update booking to Waiting Verification (Pending approval by Owner)
     setBookings((prev) =>
       prev.map((b) =>
         b.id === bookingId
@@ -701,6 +890,27 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     addAuditLog('PAYMENT_SUBMITTED', `Payment #${paymentId}`, booking.guestName, `Bukti pembayaran ${method} ${formatIDR(booking.totalPrice)} dikirim, menunggu ACC Owner.`);
     addNotification('Pembayaran Masuk - Menunggu ACC Owner', `${booking.guestName} telah mengirim pembayaran ${method} (${formatIDR(booking.totalPrice)}) untuk booking #${bookingId}. Silakan periksa dan ACC untuk menerbitkan tiket invoice.`, 'payment', '/owner/payments');
+
+    const json = await apiMutate('/api/payments', 'POST', {
+      bookingId,
+      method,
+      proofUrl,
+    });
+    if (json?.success && json.payment) {
+      setPayments((prev) => {
+        const idx = prev.findIndex((p) => p.bookingId === bookingId);
+        if (idx !== -1) {
+          const next = [...prev];
+          next[idx] = json.payment;
+          return next;
+        }
+        return [json.payment, ...prev];
+      });
+      if (json.booking) {
+        setBookings((prev) => prev.map((b) => (b.id === bookingId ? json.booking : b)));
+      }
+      return { success: true, payment: json.payment };
+    }
 
     return { success: true, payment };
   };
@@ -729,6 +939,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     addAuditLog('VERIFY_PAYMENT', `Payment #${paymentId}`, actorName, `Verifikasi dan ACC pembayaran berhasil. Tiket & invoice resmi telah diterbitkan.`);
     addNotification('Pembayaran Disetujui (ACC) & Tiket Terbit!', `Pembayaran untuk booking #${payment.bookingId} telah disetujui oleh Owner. Tiket reservasi dan invoice resmi siap diunduh!`, 'payment', `/invoices/${payment.bookingId}`);
+    void apiMutate(`/api/payments/${encodeURIComponent(paymentId)}/verify`, 'POST', { actorName });
   };
 
   const rejectPayment = (paymentId: string, reason?: string) => {
@@ -752,6 +963,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     addAuditLog('REJECT_PAYMENT', `Payment #${paymentId}`, 'Owner', `Menolak pembayaran. Alasan: ${reason || 'Bukti tidak valid'}`);
+    void apiMutate(`/api/payments/${encodeURIComponent(paymentId)}/reject`, 'POST', { reason });
   };
 
   // Excel Export Handler using SheetJS (XLSX)
@@ -863,6 +1075,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
+    void apiMutate(`/api/notifications/${encodeURIComponent(id)}/read`, 'PATCH');
   };
 
   // Review & Rating Operations
@@ -885,8 +1098,9 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { success: false, error: 'Silakan berikan rating bintang 1 hingga 5.' };
     }
 
+    const reviewId = `rev-${Date.now()}`;
     const newReview: Review = {
-      id: `rev-${Date.now()}`,
+      id: reviewId,
       propertyId: reviewData.propertyId,
       propertyName: reviewData.propertyName,
       unitId: reviewData.unitId,
@@ -907,7 +1121,6 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const nextReviews = [newReview, ...reviews];
     setReviews(nextReviews);
 
-    // Update booking if bookingId is provided
     if (reviewData.bookingId) {
       setBookings((prev) =>
         prev.map((b) =>
@@ -918,7 +1131,6 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
     }
 
-    // Recalculate property rating & reviewCount dynamically
     const propertyReviews = nextReviews.filter((r) => r.propertyId === reviewData.propertyId);
     const totalScore = propertyReviews.reduce((sum, r) => sum + r.rating, 0);
     const newAvgRating = parseFloat((totalScore / propertyReviews.length).toFixed(2));
@@ -945,6 +1157,8 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       'system',
       `/villas/${reviewData.propertyId}`
     );
+
+    void apiMutate('/api/reviews', 'POST', { ...reviewData, id: reviewId });
 
     return { success: true, review: newReview };
   };

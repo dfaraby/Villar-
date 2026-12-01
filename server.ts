@@ -27,6 +27,26 @@ import {
   revokeInvitationRecord,
 } from './src/db/invitations.ts';
 import { addAuditLog, listAuditLogs } from './src/db/auditLogs.ts';
+import {
+  cancelBookingRecord,
+  createBookingRecord,
+  createPropertyRecord,
+  createReviewRecord,
+  createUnitRecord,
+  deletePropertyRecord,
+  deleteUnitRecord,
+  findBookingById,
+  getOperationalStateForUser,
+  getPublicCatalog,
+  markNotificationReadRecord,
+  rejectPaymentRecord,
+  submitPaymentRecord,
+  syncUserProfileToOperationalTables,
+  updateBookingStatusRecord,
+  updatePropertyRecord,
+  updateUnitRecord,
+  verifyPaymentRecord,
+} from './src/db/villaStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -631,6 +651,14 @@ async function createApp() {
         notes: cleanNotes,
       });
 
+      await syncUserProfileToOperationalTables({
+        uid: guest.uid,
+        previousEmail: guest.email,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+      });
+
       await addAuditLog(
         'OWNER_UPDATED_GUEST_PROFILE',
         `User #${id}`,
@@ -823,6 +851,14 @@ async function createApp() {
         return res.status(404).json({ error: 'User tidak ditemukan.' });
       }
 
+      await syncUserProfileToOperationalTables({
+        uid: user.uid,
+        previousEmail: user.email,
+        name: typeof body.name === 'string' ? body.name : undefined,
+        email: typeof body.email === 'string' ? body.email : undefined,
+        phone: typeof body.phone === 'string' ? body.phone : undefined,
+      });
+
       return res.json({ success: true, user: sanitizeUser(updated) });
     } catch (error) {
       console.error('Patch /api/users/me error:', error);
@@ -840,6 +876,270 @@ async function createApp() {
     } catch (error) {
       console.error('List audit logs error:', error);
       return res.status(500).json({ error: 'Gagal mengambil catatan audit.' });
+    }
+  });
+
+  // =========================================================================
+  // VILLA CATALOG, PROPERTIES, UNITS, BOOKINGS, PAYMENTS, REVIEWS & NOTIFS
+  // =========================================================================
+
+  /**
+   * GET /api/catalog (Public)
+   * Returns properties, units, reviews, and anonymized booked date ranges.
+   */
+  app.get('/api/catalog', async (_req, res: Response) => {
+    try {
+      const catalog = await getPublicCatalog();
+      return res.json({ success: true, ...catalog });
+    } catch (error) {
+      console.error('Get /api/catalog error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal memuat katalog villa.' });
+    }
+  });
+
+  /**
+   * GET /api/operational-state (Authenticated)
+   * Returns bookings, payments, notifications, auditLogs scoped to role (OWNER vs GUEST).
+   */
+  app.get('/api/operational-state', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const state = await getOperationalStateForUser({
+        uid: req.user!.uid,
+        email: req.user!.email,
+        role: req.user!.role,
+      });
+      return res.json({ success: true, ...state });
+    } catch (error) {
+      console.error('Get /api/operational-state error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal memuat data operasional.' });
+    }
+  });
+
+  // Properties CRUD (OWNER ONLY)
+  app.post('/api/properties', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const created = await createPropertyRecord(req.body || {}, req.user!.name);
+      return res.status(201).json({ success: true, property: created });
+    } catch (error) {
+      console.error('Create property error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal menambahkan properti.' });
+    }
+  });
+
+  app.patch('/api/properties/:id', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const updated = await updatePropertyRecord(req.params.id, req.body || {}, req.user!.name);
+      if (!updated) return res.status(404).json({ success: false, error: 'Properti tidak ditemukan.' });
+      return res.json({ success: true, property: updated });
+    } catch (error) {
+      console.error('Update property error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal memperbarui properti.' });
+    }
+  });
+
+  app.delete('/api/properties/:id', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const ok = await deletePropertyRecord(req.params.id, req.user!.name);
+      if (!ok) return res.status(404).json({ success: false, error: 'Properti tidak ditemukan.' });
+      return res.json({ success: true });
+    } catch (error) {
+      console.error('Delete property error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal menghapus properti.' });
+    }
+  });
+
+  // Units CRUD (OWNER ONLY)
+  app.post('/api/units', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const created = await createUnitRecord(req.body || {}, req.user!.name);
+      return res.status(201).json({ success: true, unit: created });
+    } catch (error) {
+      console.error('Create unit error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal menambahkan unit.' });
+    }
+  });
+
+  app.patch('/api/units/:id', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const updated = await updateUnitRecord(req.params.id, req.body || {}, req.user!.name);
+      if (!updated) return res.status(404).json({ success: false, error: 'Unit tidak ditemukan.' });
+      return res.json({ success: true, unit: updated });
+    } catch (error) {
+      console.error('Update unit error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal memperbarui unit.' });
+    }
+  });
+
+  app.delete('/api/units/:id', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const ok = await deleteUnitRecord(req.params.id, req.user!.name);
+      if (!ok) return res.status(404).json({ success: false, error: 'Unit tidak ditemukan.' });
+      return res.json({ success: true });
+    } catch (error) {
+      console.error('Delete unit error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal menghapus unit.' });
+    }
+  });
+
+  // Bookings
+  app.post('/api/bookings', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const body = req.body || {};
+      const actor = req.user!;
+      const result = await createBookingRecord({
+        id: typeof body.id === 'string' ? body.id : undefined,
+        paymentId: typeof body.paymentId === 'string' ? body.paymentId : undefined,
+        guestId: actor.role === 'OWNER' && typeof body.guestId === 'string' ? body.guestId : actor.uid,
+        guestName: typeof body.guestName === 'string' && body.guestName.trim() ? body.guestName.trim() : actor.name,
+        guestEmail: typeof body.guestEmail === 'string' && body.guestEmail.trim() ? body.guestEmail.trim() : actor.email,
+        guestPhone: typeof body.guestPhone === 'string' ? body.guestPhone.trim() : actor.phone,
+        propertyId: String(body.propertyId || ''),
+        unitId: String(body.unitId || ''),
+        checkIn: String(body.checkIn || ''),
+        checkOut: String(body.checkOut || ''),
+        numberOfGuests: Number(body.numberOfGuests || 1),
+        notes: typeof body.notes === 'string' ? body.notes : undefined,
+      });
+
+      if (!result.success) {
+        return res.status(400).json(result);
+      }
+      return res.status(201).json(result);
+    } catch (error) {
+      console.error('Create booking error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal membuat pemesanan.' });
+    }
+  });
+
+  app.patch('/api/bookings/:id/status', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const { status, actorName } = req.body || {};
+      const updated = await updateBookingStatusRecord(
+        req.params.id,
+        status,
+        actorName || req.user!.name
+      );
+      if (!updated) return res.status(404).json({ success: false, error: 'Booking tidak ditemukan.' });
+      return res.json({ success: true, ...updated });
+    } catch (error) {
+      console.error('Update booking status error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal memperbarui status booking.' });
+    }
+  });
+
+  app.post('/api/bookings/:id/cancel', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const existing = await findBookingById(req.params.id);
+      if (!existing) return res.status(404).json({ success: false, error: 'Booking tidak ditemukan.' });
+
+      const actor = req.user!;
+      const isOwner = actor.role === 'OWNER';
+      const isCreator =
+        existing.guestId === actor.uid ||
+        existing.guestEmail.toLowerCase() === actor.email.toLowerCase();
+      if (!isOwner && !isCreator) {
+        return res.status(403).json({ success: false, error: 'Anda tidak berwenang membatalkan booking ini.' });
+      }
+
+      const updated = await cancelBookingRecord(req.params.id, req.body?.reason, actor.name);
+      return res.json({ success: true, booking: updated });
+    } catch (error) {
+      console.error('Cancel booking error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal membatalkan booking.' });
+    }
+  });
+
+  // Payments
+  app.post('/api/payments', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const { bookingId, method, proofUrl } = req.body || {};
+      const existing = await findBookingById(String(bookingId || ''));
+      if (!existing) return res.status(404).json({ success: false, error: 'Booking tidak ditemukan.' });
+
+      const actor = req.user!;
+      const isOwner = actor.role === 'OWNER';
+      const isCreator =
+        existing.guestId === actor.uid ||
+        existing.guestEmail.toLowerCase() === actor.email.toLowerCase();
+      if (!isOwner && !isCreator) {
+        return res.status(403).json({ success: false, error: 'Anda tidak berwenang membayar booking ini.' });
+      }
+
+      const result = await submitPaymentRecord({
+        bookingId: existing.id,
+        method,
+        proofUrl,
+      });
+      if (!result) return res.status(404).json({ success: false, error: 'Booking tidak ditemukan.' });
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      console.error('Submit payment error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal memproses pembayaran.' });
+    }
+  });
+
+  app.post('/api/payments/:id/verify', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await verifyPaymentRecord(req.params.id, req.body?.actorName || req.user!.name);
+      if (!result) return res.status(404).json({ success: false, error: 'Pembayaran tidak ditemukan.' });
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      console.error('Verify payment error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal memverifikasi pembayaran.' });
+    }
+  });
+
+  app.post('/api/payments/:id/reject', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await rejectPaymentRecord(req.params.id, req.body?.reason, req.user!.name);
+      if (!result) return res.status(404).json({ success: false, error: 'Pembayaran tidak ditemukan.' });
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      console.error('Reject payment error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal menolak pembayaran.' });
+    }
+  });
+
+  // Reviews
+  app.post('/api/reviews', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const body = req.body || {};
+      const actor = req.user!;
+      const comment = String(body.comment || '').trim();
+      const rating = Number(body.rating || 0);
+      if (!comment || rating < 1 || rating > 5) {
+        return res.status(400).json({ success: false, error: 'Rating (1-5) dan komentar wajib diisi.' });
+      }
+
+      const result = await createReviewRecord({
+        id: typeof body.id === 'string' ? body.id : undefined,
+        propertyId: String(body.propertyId || ''),
+        propertyName: String(body.propertyName || ''),
+        unitId: typeof body.unitId === 'string' ? body.unitId : undefined,
+        unitName: typeof body.unitName === 'string' ? body.unitName : undefined,
+        guestId: actor.uid,
+        guestName: actor.name,
+        guestAvatar: actor.avatar || undefined,
+        rating,
+        comment,
+        bookingId: typeof body.bookingId === 'string' ? body.bookingId : undefined,
+      });
+      return res.status(201).json({ success: true, ...result });
+    } catch (error) {
+      console.error('Create review error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal menyimpan ulasan.' });
+    }
+  });
+
+  // Notifications
+  app.patch('/api/notifications/:id/read', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const updated = await markNotificationReadRecord(req.params.id);
+      if (!updated) return res.status(404).json({ success: false, error: 'Notifikasi tidak ditemukan.' });
+      return res.json({ success: true, notification: updated });
+    } catch (error) {
+      console.error('Mark notification read error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal memperbarui notifikasi.' });
     }
   });
 
