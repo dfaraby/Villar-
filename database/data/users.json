@@ -1,0 +1,33 @@
+[
+  {
+    "id": "usr-owner-01",
+    "name": "Bramantyo Danuartha",
+    "email": "owner@example.com",
+    "phone": "+62 812-9876-5432",
+    "role": "OWNER",
+    "avatar": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
+    "createdAt": "2026-01-15T08:00:00.000Z",
+    "passwordHash": "scrypt$b8f207adb531f5cbc7a600a4c6f4be69$6a4b10d50a272f0af2227486061cd9db4552919c0d168a31706c5eaa0d83279fde7b91599e4ce22fe9819b1c5a7e575a20a04ff66005992f937e7fdbfd8ee44b",
+    "passwordUpdatedAt": "2026-11-28T13:15:47.507Z"
+  },
+  {
+    "id": "usr-guest-01",
+    "name": "Anindya Larasati",
+    "email": "guest@example.com",
+    "phone": "+62 813-1122-3344",
+    "role": "GUEST",
+    "avatar": "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=400&q=80",
+    "createdAt": "2026-02-10T14:30:00.000Z",
+    "passwordHash": "scrypt$67c856c05b1adf6ccfed76ea40f9318d$7cca02a8b8b1a89829e5d84f4fa951426ce86264f57e25e848ea8a50af7c0c972b8d9524f454d50aeb54d77ebe26b1d19c917924a73bd97f5b774f56fa8f9e40"
+  },
+  {
+    "id": "usr-owner-1791945142364",
+    "name": "Happy Owner",
+    "email": "happy.owner@villare.id",
+    "phone": "081299887766",
+    "role": "OWNER",
+    "avatar": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80",
+    "createdAt": "2026-10-14T02:32:22.364Z",
+    "passwordHash": "scrypt$a95cddd11404d6be767277969611ca69$dd83aa47f47a5f545edeb44303969c2c53845cd4c4cf3b829a9edd674f5557f26c16c4af590070b0c0efa59d2d3616e093c83ca0c16763ca9ff85dc17a4ee509"
+  }
+]

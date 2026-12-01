@@ -1,0 +1,114 @@
+[
+  {
+    "id": "log-1795871747694-a3ei2",
+    "action": "USER_LOGIN",
+    "entity": "Session",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T13:15:47.694Z",
+    "details": "Login berhasil (OWNER)"
+  },
+  {
+    "id": "log-1795871747551-tnw3l",
+    "action": "USER_CHANGED_PASSWORD",
+    "entity": "User #usr-owner-01",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T13:15:47.551Z",
+    "details": "Memperbarui kata sandi akun (OWNER)"
+  },
+  {
+    "id": "log-1795871747275-smmaf",
+    "action": "USER_LOGIN",
+    "entity": "Session",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T13:15:47.275Z",
+    "details": "Login berhasil (OWNER)"
+  },
+  {
+    "id": "log-1795871747130-753c5",
+    "action": "USER_CHANGED_PASSWORD",
+    "entity": "User #usr-owner-01",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T13:15:47.130Z",
+    "details": "Memperbarui kata sandi akun (OWNER)"
+  },
+  {
+    "id": "log-1795871746409-8wmlv",
+    "action": "USER_LOGIN",
+    "entity": "Session",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T13:15:46.409Z",
+    "details": "Login berhasil (OWNER)"
+  },
+  {
+    "id": "log-1795871169467-02l44",
+    "action": "USER_LOGIN",
+    "entity": "Session",
+    "user": "Anindya Larasati",
+    "timestamp": "2026-11-28T13:06:09.467Z",
+    "details": "Login berhasil (GUEST)"
+  },
+  {
+    "id": "log-1795871169106-pym2l",
+    "action": "USER_LOGIN",
+    "entity": "Session",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T13:06:09.106Z",
+    "details": "Login berhasil (OWNER)"
+  },
+  {
+    "id": "log-1795868272131-88obw",
+    "action": "OWNER_INVITATION_REVOKED",
+    "entity": "OwnerInvitation",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T12:17:52.131Z",
+    "details": "Undangan Owner untuk mitra.baru@villare.id (ID: inv-1795868272118-jl7d0) telah dicabut."
+  },
+  {
+    "id": "log-1795868272118-imjxz",
+    "action": "OWNER_INVITATION_CREATED",
+    "entity": "OwnerInvitation",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T12:17:52.118Z",
+    "details": "Undangan Owner diterbitkan untuk mitra.baru@villare.id (berlaku 24 jam). Token Hash: 678599d6a80c4a59..."
+  },
+  {
+    "id": "log-1795868272101-6p9ru",
+    "action": "USER_LOGIN",
+    "entity": "Session",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-11-28T12:17:52.101Z",
+    "details": "Login berhasil (OWNER)"
+  },
+  {
+    "id": "log-1791945142364-vjpln",
+    "action": "OWNER_INVITATION_ACCEPTED",
+    "entity": "User",
+    "user": "Happy Owner",
+    "timestamp": "2026-10-14T02:32:22.364Z",
+    "details": "Akun Owner baru berhasil dibuat dan diverifikasi untuk happy.owner@villare.id"
+  },
+  {
+    "id": "log-1791945142359-rhb6c",
+    "action": "OWNER_INVITATION_CREATED",
+    "entity": "OwnerInvitation",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-10-14T02:32:22.359Z",
+    "details": "Undangan Owner diterbitkan untuk happy.owner@villare.id (berlaku 24 jam). Token Hash: cc50ecbc845f2c1f..."
+  },
+  {
+    "id": "log-1791945142345-2jgbh",
+    "action": "OWNER_INVITATION_REVOKED",
+    "entity": "OwnerInvitation",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-10-14T02:32:22.345Z",
+    "details": "Undangan Owner untuk test.partner@villare.id (ID: inv-1791945142327-qqgwx) telah dicabut."
+  },
+  {
+    "id": "log-1791945142328-nxhq8",
+    "action": "OWNER_INVITATION_CREATED",
+    "entity": "OwnerInvitation",
+    "user": "Bramantyo Danuartha",
+    "timestamp": "2026-10-14T02:32:22.328Z",
+    "details": "Undangan Owner diterbitkan untuk test.partner@villare.id (berlaku 24 jam). Token Hash: affd2c8417519f70..."
+  }
+]

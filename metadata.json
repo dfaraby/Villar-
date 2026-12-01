@@ -1,0 +1,6 @@
+{
+  "name": "Villaré",
+  "description": "Villaré — Villa Rental & Management System. Stay Better, Live Beautifully. Premium villa rental & property management in Bogor, West Java, Indonesia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,473 @@
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { signInWithPopup, signOut, onAuthStateChanged } from 'firebase/auth';
+import { auth, googleAuthProvider } from '../lib/firebase.ts';
+import { User, Role, OwnerInvitation } from '../types';
+import { INITIAL_USERS } from '../data/mockData';
+import {
+  getStoredAccounts,
+  saveStoredAccounts,
+  StoredAccount,
+  getStoredInvitations,
+  createOwnerInvitation,
+  revokeOwnerInvitation,
+  verifyInvitationToken,
+  acceptOwnerInvitation,
+  addAuditLog,
+  VerificationCode,
+} from '../services/invitationService';
+
+interface AuthContextType {
+  user: User | null;
+  role: Role | null;
+  token: string | null;
+  isAuthenticated: boolean;
+  hasRole: (requiredRole: Role) => boolean;
+  login: (email: string, password: string, selectedRole?: Role) => Promise<{ success: boolean; error?: string; user?: User }>;
+  loginWithGoogle: (selectedRole?: Role) => Promise<{ success: boolean; error?: string; user?: User }>;
+  /**
+   * Public Guest registration. Role is IMMUTABLY enforced as 'GUEST'.
+   * Any client-side attempt to specify a different role is strictly ignored/prevented.
+   */
+  registerGuest: (name: string, email: string, phone: string, password: string) => Promise<{ success: boolean; error?: string; user?: User }>;
+  register: (name: string, email: string, phone: string, password: string, requestedRole?: Role) => Promise<{ success: boolean; error?: string; user?: User }>;
+  /**
+   * Secure Owner registration via authorized invitation token only.
+   */
+  registerOwnerWithInvitation: (rawToken: string, name: string, phone: string, password: string) => Promise<{ success: boolean; error?: string; user?: User }>;
+  logout: () => void;
+  updateProfile: (data: Partial<User>) => void;
+  createInvitation: (email: string, expiresInHours?: number, notes?: string) => Promise<{ success: boolean; invitation?: OwnerInvitation; rawToken?: string; inviteUrl?: string; error?: string }>;
+  revokeInvitation: (invitationId: string) => Promise<{ success: boolean; error?: string }>;
+  getInvitations: () => OwnerInvitation[];
+  verifyInvitationToken: (token: string) => Promise<{ valid: boolean; code: VerificationCode; invitation?: OwnerInvitation; error?: string }>;
+}
+
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+const SEED_ACCOUNTS: StoredAccount[] = [
+  {
+    user: INITIAL_USERS[0], // Bramantyo Danuartha (OWNER)
+    password: 'Owner123!',
+  },
+  {
+    user: INITIAL_USERS[1], // Anindya Larasati (GUEST)
+    password: 'Guest123!',
+  },
+];
+
+const ensureSeededAccounts = (): StoredAccount[] => {
+  const current = getStoredAccounts();
+  if (current.length === 0) {
+    saveStoredAccounts(SEED_ACCOUNTS);
+    return SEED_ACCOUNTS;
+  }
+  const hasOwner = current.some((a) => a.user.role === 'OWNER');
+  if (!hasOwner) {
+    const updated = [SEED_ACCOUNTS[0], ...current];
+    saveStoredAccounts(updated);
+    return updated;
+  }
+  return current;
+};
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<User | null>(() => {
+    const saved = localStorage.getItem('villare_user');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.id && parsed.role) {
+          return parsed;
+        }
+      } catch {
+        localStorage.removeItem('villare_user');
+        localStorage.removeItem('villare_auth_token');
+        return null;
+      }
+    }
+    return null;
+  });
+
+  // Firebase ID tokens are stored ONLY in memory (never in localStorage).
+  const [token, setToken] = useState<string | null>(() => {
+    return localStorage.getItem('villare_auth_token') || null;
+  });
+  const [isFirebaseSession, setIsFirebaseSession] = useState<boolean>(false);
+
+  // Ensure accounts are seeded in local fallback storage on mount
+  useEffect(() => {
+    ensureSeededAccounts();
+  }, []);
+
+  // Keep in-memory Firebase ID token refreshed if a Firebase Auth user is active
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (fbUser && !localStorage.getItem('villare_auth_token')) {
+        try {
+          const idToken = await fbUser.getIdToken();
+          setIsFirebaseSession(true);
+          setToken(idToken);
+        } catch {
+          // ignore
+        }
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Sync storage whenever user changes (never persist Firebase ID token in localStorage)
+  useEffect(() => {
+    if (user) {
+      localStorage.setItem('villare_user', JSON.stringify(user));
+      if (!isFirebaseSession) {
+        const generatedToken = `mock-jwt-token-${user.role.toLowerCase()}-${user.id}`;
+        setToken(generatedToken);
+        localStorage.setItem('villare_auth_token', generatedToken);
+      } else {
+        localStorage.removeItem('villare_auth_token');
+      }
+    } else {
+      localStorage.removeItem('villare_user');
+      localStorage.removeItem('villare_auth_token');
+      localStorage.removeItem('villare_temp_cache');
+      setToken(null);
+    }
+  }, [user, isFirebaseSession]);
+
+  const hasRole = useCallback((requiredRole: Role): boolean => {
+    return !!user && user.role === requiredRole;
+  }, [user]);
+
+  const loginWithGoogle = async (selectedRole?: Role) => {
+    localStorage.removeItem('villare_user');
+    localStorage.removeItem('villare_auth_token');
+    localStorage.removeItem('villare_temp_cache');
+
+    try {
+      const result = await signInWithPopup(auth, googleAuthProvider);
+      const idToken = await result.user.getIdToken();
+
+      const res = await fetch('/api/auth/firebase', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ selectedRole }),
+      });
+
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && json.user) {
+        setIsFirebaseSession(true);
+        setToken(idToken);
+        setUser(json.user);
+        return { success: true, user: json.user };
+      }
+
+      await signOut(auth).catch(() => {});
+      setIsFirebaseSession(false);
+      setToken(null);
+      return {
+        success: false,
+        error: json.error || 'Autentikasi Google gagal.',
+      };
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return { success: false, error: 'Login Google dibatalkan.' };
+      }
+      return {
+        success: false,
+        error: 'Gagal terhubung ke Google Sign-In. Silakan coba kembali.',
+      };
+    }
+  };
+
+  const login = async (email: string, password: string, selectedRole?: Role) => {
+    localStorage.removeItem('villare_user');
+    localStorage.removeItem('villare_auth_token');
+    localStorage.removeItem('villare_temp_cache');
+    setIsFirebaseSession(false);
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password.trim();
+
+    if (!cleanEmail || !cleanPassword) {
+      return { success: false, error: 'Silakan isi email dan kata sandi.' };
+    }
+
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: cleanPassword,
+          selectedRole,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && json.user) {
+        const accounts = ensureSeededAccounts();
+        const idx = accounts.findIndex((a) => a.user.email.toLowerCase() === cleanEmail);
+        if (idx !== -1) {
+          accounts[idx] = { user: json.user, password: cleanPassword };
+        } else {
+          accounts.push({ user: json.user, password: cleanPassword });
+        }
+        saveStoredAccounts(accounts);
+        setIsFirebaseSession(false);
+        setUser(json.user);
+        return { success: true, user: json.user };
+      } else if (json.error) {
+        return { success: false, error: json.error };
+      }
+    } catch {
+      // Network fallback to localStorage
+    }
+
+    const accounts = ensureSeededAccounts();
+    const found = accounts.find((a) => a.user.email.toLowerCase() === cleanEmail);
+
+    if (!found) {
+      return {
+        success: false,
+        error: 'Akun dengan email tersebut belum terdaftar. Silakan lakukan pendaftaran terlebih dahulu.',
+      };
+    }
+
+    if (found.password !== cleanPassword) {
+      return {
+        success: false,
+        error: 'Kata sandi tidak sesuai. Silakan periksa kembali kata sandi Anda.',
+      };
+    }
+
+    if (selectedRole && found.user.role !== selectedRole) {
+      return {
+        success: false,
+        error: `Akun ini terdaftar sebagai ${found.user.role === 'OWNER' ? 'Owner (Pemilik)' : 'Guest (Tamu)'}. Silakan pilih tab peran yang sesuai.`,
+      };
+    }
+
+    setIsFirebaseSession(false);
+    setUser(found.user);
+    addAuditLog('USER_LOGIN', 'Session', found.user.name, `Login berhasil (${found.user.role})`);
+    return { success: true, user: found.user };
+  };
+
+  /**
+   * Public Guest Registration:
+   * STRICT POLICY: Public registration can NEVER register an OWNER or ADMIN.
+   * Role is IMMUTABLY assigned as 'GUEST' on the backend/service layer.
+   */
+  const registerGuest = async (
+    name: string,
+    email: string,
+    phone: string,
+    password: string
+  ) => {
+    localStorage.removeItem('villare_user');
+    localStorage.removeItem('villare_auth_token');
+    localStorage.removeItem('villare_temp_cache');
+    setIsFirebaseSession(false);
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    const cleanPassword = password.trim();
+
+    if (!cleanName || !cleanEmail || !cleanPhone || !cleanPassword) {
+      return { success: false, error: 'Semua kolom wajib diisi dengan benar.' };
+    }
+
+    if (cleanPassword.length < 6) {
+      return { success: false, error: 'Kata sandi minimal 6 karakter.' };
+    }
+
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          password: cleanPassword,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && json.user) {
+        const accounts = ensureSeededAccounts();
+        const updatedAccounts = [
+          ...accounts.filter((a) => a.user.email.toLowerCase() !== cleanEmail),
+          { user: json.user, password: cleanPassword },
+        ];
+        saveStoredAccounts(updatedAccounts);
+        setIsFirebaseSession(false);
+        setUser(json.user);
+        return { success: true, user: json.user };
+      } else if (json.error) {
+        return { success: false, error: json.error };
+      }
+    } catch {
+      // Network fallback to localStorage
+    }
+
+    const accounts = ensureSeededAccounts();
+    const existing = accounts.find((a) => a.user.email.toLowerCase() === cleanEmail);
+    if (existing) {
+      return { success: false, error: 'Email sudah terdaftar. Silakan login ke akun Anda.' };
+    }
+
+    const newGuest: User = {
+      id: `usr-guest-${Date.now()}`,
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      role: 'GUEST',
+      createdAt: new Date().toISOString(),
+    };
+
+    const updatedAccounts = [...accounts, { user: newGuest, password: cleanPassword }];
+    saveStoredAccounts(updatedAccounts);
+
+    addAuditLog('GUEST_REGISTERED', 'User', cleanName, `Pendaftaran akun Guest berhasil untuk ${cleanEmail}`);
+    setIsFirebaseSession(false);
+    setUser(newGuest);
+    return { success: true, user: newGuest };
+  };
+
+  const register = async (
+    name: string,
+    email: string,
+    phone: string,
+    password: string,
+    requestedRole?: Role
+  ) => {
+    if (requestedRole === 'OWNER') {
+      return {
+        success: false,
+        error: 'Pendaftaran akun Owner hanya dapat dilakukan melalui tautan undangan resmi (Owner Invitation). Silakan hubungi pengelola sistem.',
+      };
+    }
+    return registerGuest(name, email, phone, password);
+  };
+
+  const registerOwnerWithInvitation = async (
+    rawToken: string,
+    name: string,
+    phone: string,
+    password: string
+  ) => {
+    localStorage.removeItem('villare_user');
+    localStorage.removeItem('villare_auth_token');
+    localStorage.removeItem('villare_temp_cache');
+    setIsFirebaseSession(false);
+
+    const res = await acceptOwnerInvitation(rawToken, { name, phone, password });
+    if (!res.success || !res.user) {
+      return { success: false, error: res.error || 'Pendaftaran gagal.' };
+    }
+
+    setUser(res.user);
+    return { success: true, user: res.user };
+  };
+
+  const logout = () => {
+    if (user) {
+      addAuditLog('USER_LOGOUT', 'Session', user.name, `Logout dilakukan (${user.role})`);
+    }
+    signOut(auth).catch(() => {});
+    setIsFirebaseSession(false);
+    setUser(null);
+    setToken(null);
+    localStorage.removeItem('villare_user');
+    localStorage.removeItem('villare_auth_token');
+    localStorage.removeItem('villare_temp_cache');
+  };
+
+  const updateProfile = (data: Partial<User>) => {
+    if (user) {
+      const sanitized = { ...data };
+      delete sanitized.role;
+
+      const updated = { ...user, ...sanitized, role: user.role };
+      setUser(updated);
+      localStorage.setItem('villare_user', JSON.stringify(updated));
+
+      const accounts = getStoredAccounts();
+      const idx = accounts.findIndex((a) => a.user.id === user.id);
+      if (idx !== -1) {
+        accounts[idx].user = updated;
+        saveStoredAccounts(accounts);
+      }
+    }
+  };
+
+  const createInvitation = useCallback(
+    async (email: string, expiresInHours?: number, notes?: string) => {
+      if (!user || user.role !== 'OWNER') {
+        return {
+          success: false,
+          error: '403 Forbidden: Hanya akun dengan peran OWNER yang berwenang membuat undangan.',
+        };
+      }
+      return createOwnerInvitation(user, email, expiresInHours, notes, token || undefined);
+    },
+    [user, token]
+  );
+
+  const revokeInvitation = useCallback(
+    async (invitationId: string) => {
+      if (!user || user.role !== 'OWNER') {
+        return {
+          success: false,
+          error: '403 Forbidden: Hanya akun dengan peran OWNER yang berwenang mencabut undangan.',
+        };
+      }
+      return revokeOwnerInvitation(user, invitationId, token || undefined);
+    },
+    [user, token]
+  );
+
+  const getInvitations = useCallback(() => {
+    if (!user || user.role !== 'OWNER') {
+      return [];
+    }
+    return getStoredInvitations();
+  }, [user]);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        role: user ? user.role : null,
+        token,
+        isAuthenticated: !!user,
+        hasRole,
+        login,
+        loginWithGoogle,
+        registerGuest,
+        register,
+        registerOwnerWithInvitation,
+        logout,
+        updateProfile,
+        createInvitation,
+        revokeInvitation,
+        getInvitations,
+        verifyInvitationToken,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return context;
+};

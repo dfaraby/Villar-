@@ -1,0 +1,53 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: villare_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: villare_db
+      POSTGRES_USER: villare_user
+      POSTGRES_PASSWORD: villare_secure_password_2026
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/migrations/000001_init_schema.up.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U villare_user -d villare_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: villare_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      APP_ENV: development
+      APP_PORT: 8080
+      DATABASE_URL: postgres://villare_user:villare_secure_password_2026@postgres:5432/villare_db?sslmode=disable
+      JWT_SECRET: villare_super_secret_jwt_key_bogor_2026
+      CORS_ORIGIN: http://localhost:3000
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: villare_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
