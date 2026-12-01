@@ -840,6 +840,7 @@ async function createApp() {
     const distPath = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distPath)) {
       app.use(express.static(distPath));
+      app.use('/src/assets/images', express.static(path.join(distPath, 'images')));
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distPath, 'index.html'));
       });

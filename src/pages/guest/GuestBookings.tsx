@@ -141,7 +141,7 @@ export const GuestBookings: React.FC = () => {
             const bookingImage =
               unit?.images?.[0] ||
               prop?.images?.[0] ||
-              '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+              '/images/villa_puncak_view_1790904213657.jpg';
 
             return (
               <div
@@ -155,7 +155,7 @@ export const GuestBookings: React.FC = () => {
                       alt={b.propertyName}
                       onError={(e) => {
                         (e.target as HTMLImageElement).src =
-                          '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+                          '/images/villa_puncak_view_1790904213657.jpg';
                       }}
                       className="w-full h-full object-cover"
                     />

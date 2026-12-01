@@ -20,7 +20,7 @@ export const OwnerProperties: React.FC = () => {
     longitude: 106.9782,
     facilities: 'Heated Pool, Wi-Fi 100Mbps, Butler 24/7, Private BBQ',
     rules: 'Check-in 14:00, Check-out 12:00, Quiet hours 22:00',
-    images: '/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg',
+    images: '/images/hero_bogor_luxury_villa_1790733690294.jpg',
     status: 'Active' as PropertyStatus,
   });
 
@@ -40,7 +40,7 @@ export const OwnerProperties: React.FC = () => {
       longitude: 106.9782,
       facilities: 'Heated Pool, Wi-Fi, Private BBQ, Firepit Lounge',
       rules: 'Check-in 14:00, Check-out 12:00',
-      images: '/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg',
+      images: '/images/hero_bogor_luxury_villa_1790733690294.jpg',
       status: 'Active',
     });
     setModalOpen(true);
@@ -74,7 +74,7 @@ export const OwnerProperties: React.FC = () => {
       if (editingProperty && editingProperty.images && editingProperty.images.length > 0) {
         imagesArray = editingProperty.images;
       } else {
-        imagesArray = ['/src/assets/images/villa_puncak_view_1790904213657.jpg'];
+        imagesArray = ['/images/villa_puncak_view_1790904213657.jpg'];
       }
     }
 
@@ -164,7 +164,7 @@ export const OwnerProperties: React.FC = () => {
             <div>
               <div className="relative aspect-[16/10] overflow-hidden bg-neutral-100">
                 <img
-                  src={prop.images[0] || '/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg'}
+                  src={prop.images[0] || '/images/hero_bogor_luxury_villa_1790733690294.jpg'}
                   alt={prop.name}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
@@ -354,7 +354,7 @@ export const OwnerProperties: React.FC = () => {
                   type="text"
                   value={formData.images}
                   onChange={(e) => setFormData({ ...formData, images: e.target.value })}
-                  placeholder="/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg, /src/assets/images/dest_puncak_tea_1790733733540.jpg"
+                  placeholder="/images/hero_bogor_luxury_villa_1790733690294.jpg, /images/dest_puncak_tea_1790733733540.jpg"
                   className="w-full px-3.5 py-2 text-xs bg-[#F8F7F4] border border-[#EAE8E2] rounded-xl focus:outline-none focus:border-[#B8935A]"
                 />
               </div>

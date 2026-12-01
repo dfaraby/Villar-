@@ -41,7 +41,7 @@ export const HomePage: React.FC = () => {
         {/* Cinematic Backdrop Image with contrast scrim */}
         <div className="absolute inset-0 z-0">
           <img
-            src="/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg"
+            src="/images/hero_bogor_luxury_villa_1790733690294.jpg"
             alt="Villaré Luxury Villa Bogor"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover object-center scale-105 transition-transform duration-1000 ease-out"
@@ -160,7 +160,7 @@ export const HomePage: React.FC = () => {
             const lowestPrice = propUnits.length > 0
               ? Math.min(...propUnits.map((u) => u.price))
               : 1500000;
-            const primaryImage = prop.images[0] || '/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg';
+            const primaryImage = prop.images[0] || '/images/hero_bogor_luxury_villa_1790733690294.jpg';
 
             return (
               <div
@@ -331,7 +331,7 @@ export const HomePage: React.FC = () => {
           <div className="relative">
             <div className="aspect-[4/3] rounded-3xl overflow-hidden shadow-2xl border border-[#EAE8E2]">
               <img
-                src="/src/assets/images/villa_cisarua_pool_1790733705663.jpg"
+                src="/images/villa_cisarua_pool_1790733705663.jpg"
                 alt="Villaré Hospitality Experience"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"

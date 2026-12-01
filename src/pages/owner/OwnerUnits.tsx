@@ -24,52 +24,52 @@ const PRESET_VILLA_PHOTOS = [
   {
     title: 'Villa Modern Puncak & Infinity Pool',
     category: 'Puncak Mountain View',
-    url: '/src/assets/images/villa_puncak_view_1790904213657.jpg',
+    url: '/images/villa_puncak_view_1790904213657.jpg',
   },
   {
     title: 'Sentul Glass Cliff Villa & Lembah',
     category: 'Sentul Cliff & Pool',
-    url: '/src/assets/images/villa_sentul_cliff_1790904230568.jpg',
+    url: '/images/villa_sentul_cliff_1790904230568.jpg',
   },
   {
     title: 'Cisarua Timber Chalet & Hutan Pinus',
     category: 'Cisarua Pine Forest',
-    url: '/src/assets/images/villa_cisarua_timber_1790904244840.jpg',
+    url: '/images/villa_cisarua_timber_1790904244840.jpg',
   },
   {
     title: 'Manor Kolonial Modern Gunung Salak',
     category: 'Gunung Salak View',
-    url: '/src/assets/images/villa_salak_manor_1790904258712.jpg',
+    url: '/images/villa_salak_manor_1790904258712.jpg',
   },
   {
     title: 'Glass Pavilion Sentul Hills',
     category: 'Modern Glass Architecture',
-    url: '/src/assets/images/villa_sentul_glass_1790733718193.jpg',
+    url: '/images/villa_sentul_glass_1790733718193.jpg',
   },
   {
     title: 'Villa Kolam Cisarua Lembah Hijau',
     category: 'Cisarua Valley & Deck',
-    url: '/src/assets/images/villa_cisarua_pool_1790733705663.jpg',
+    url: '/images/villa_cisarua_pool_1790733705663.jpg',
   },
   {
     title: 'Heritage Estate Kolonial Ciawi',
     category: 'Ciawi Heritage Estate',
-    url: '/src/assets/images/villa_ciawi_colonial_1790737285383.jpg',
+    url: '/images/villa_ciawi_colonial_1790737285383.jpg',
   },
   {
     title: 'Lodge Arsitektur Batu Alami Megamendung',
     category: 'Riverside Stone Lodge',
-    url: '/src/assets/images/villa_megamendung_river_1790737270155.jpg',
+    url: '/images/villa_megamendung_river_1790737270155.jpg',
   },
   {
     title: 'Sanctuary Kebun Teh Puncak',
     category: 'Puncak Tea Plantation',
-    url: '/src/assets/images/dest_puncak_tea_1790733733540.jpg',
+    url: '/images/dest_puncak_tea_1790733733540.jpg',
   },
   {
     title: 'Villa Mewah Bogor Grand Pavilion',
     category: 'Luxury Tropical Villa',
-    url: '/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg',
+    url: '/images/hero_bogor_luxury_villa_1790733690294.jpg',
   },
   {
     title: 'Hillside Modern Villa & Valley Pool',
@@ -117,7 +117,7 @@ export const OwnerUnits: React.FC = () => {
     bedrooms: 2,
     bathrooms: 2,
     amenities: 'Private Pool, Wi-Fi 100Mbps, Breakfast Included, BBQ Set',
-    images: ['/src/assets/images/villa_puncak_view_1790904213657.jpg'] as string[],
+    images: ['/images/villa_puncak_view_1790904213657.jpg'] as string[],
     status: 'Available' as UnitStatus,
   });
 
@@ -168,7 +168,7 @@ export const OwnerUnits: React.FC = () => {
     const currentImages =
       Array.isArray(unit.images) && unit.images.length > 0 && unit.images.some(Boolean)
         ? [...unit.images]
-        : ['/src/assets/images/villa_puncak_view_1790904213657.jpg'];
+        : ['/images/villa_puncak_view_1790904213657.jpg'];
 
     setFormData({
       propertyId: unit.propertyId,
@@ -229,7 +229,7 @@ export const OwnerUnits: React.FC = () => {
   const handleRemoveImage = (indexToRemove: number) => {
     // If removing the only image, replace with safe default so it's never empty
     if (formData.images.length <= 1) {
-      const fallback = '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+      const fallback = '/images/villa_puncak_view_1790904213657.jpg';
       setFormData((prev) => ({
         ...prev,
         images: [fallback],
@@ -264,7 +264,7 @@ export const OwnerUnits: React.FC = () => {
       finalImages =
         parentProp?.images && parentProp.images.length > 0
           ? parentProp.images
-          : ['/src/assets/images/villa_puncak_view_1790904213657.jpg'];
+          : ['/images/villa_puncak_view_1790904213657.jpg'];
     }
 
     if (editingUnit) {
@@ -394,7 +394,7 @@ export const OwnerUnits: React.FC = () => {
                 const primaryImage =
                   u.images && u.images[0]
                     ? u.images[0]
-                    : '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+                    : '/images/villa_puncak_view_1790904213657.jpg';
 
                 return (
                   <tr key={u.id} className="hover:bg-neutral-50 transition-colors">
@@ -406,7 +406,7 @@ export const OwnerUnits: React.FC = () => {
                           alt={u.name}
                           onError={(e) => {
                             (e.target as HTMLImageElement).src =
-                              '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+                              '/images/villa_puncak_view_1790904213657.jpg';
                           }}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
@@ -541,7 +541,7 @@ export const OwnerUnits: React.FC = () => {
                         alt={`Unit Photo ${idx + 1}`}
                         onError={(e) => {
                           (e.target as HTMLImageElement).src =
-                            '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+                            '/images/villa_puncak_view_1790904213657.jpg';
                         }}
                         className="w-full h-full object-cover"
                       />
@@ -642,7 +642,7 @@ export const OwnerUnits: React.FC = () => {
                               alt={preset.title}
                               onError={(e) => {
                                 (e.target as HTMLImageElement).src =
-                                  '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+                                  '/images/villa_puncak_view_1790904213657.jpg';
                               }}
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />

@@ -286,7 +286,7 @@ export const VillasPage: React.FC = () => {
               const propUnits = units.filter((u) => u.propertyId === prop.id);
               const lowestPrice = propUnits.length > 0 ? Math.min(...propUnits.map((u) => u.price)) : 1200000;
               const maxCap = propUnits.length > 0 ? Math.max(...propUnits.map((u) => u.capacity)) : 6;
-              const primaryImage = prop.images[0] || '/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg';
+              const primaryImage = prop.images[0] || '/images/hero_bogor_luxury_villa_1790733690294.jpg';
 
               return (
                 <div

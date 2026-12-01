@@ -95,6 +95,12 @@ interface VillaContextType {
 
 const VillaContext = createContext<VillaContextType | undefined>(undefined);
 
+const normalizeImageUrl = (url: string): string =>
+  typeof url === 'string' ? url.replace(/^\/src\/assets\/images\//, '/images/') : url;
+
+const normalizeImages = (imgs?: string[]): string[] =>
+  Array.isArray(imgs) ? imgs.filter(Boolean).map(normalizeImageUrl) : [];
+
 export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [properties, setProperties] = useState<Property[]>(() => {
     const saved = localStorage.getItem('villare_properties');
@@ -103,12 +109,12 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           return parsed.map((p: Property, idx: number) => {
-            const hasValid = Array.isArray(p.images) && p.images.length > 0 && p.images.some(Boolean);
-            if (!hasValid) {
+            const imgs = normalizeImages(p.images);
+            if (imgs.length === 0) {
               const matched = INITIAL_PROPERTIES.find((ip) => ip.id === p.id) || INITIAL_PROPERTIES[idx];
-              return { ...p, images: matched?.images || ['/src/assets/images/villa_puncak_view_1790904213657.jpg'] };
+              return { ...p, images: matched?.images || ['/images/villa_puncak_view_1790904213657.jpg'] };
             }
-            return p;
+            return { ...p, images: imgs };
           });
         }
       } catch (err) {
@@ -127,15 +133,15 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           // Verify and synchronize images with rich distinct villa photos
           return parsed.map((u: Unit, idx: number) => {
             const matchedInitial = INITIAL_UNITS.find((iu) => iu.id === u.id) || INITIAL_UNITS[idx];
-            const hasValid = Array.isArray(u.images) && u.images.length > 0 && u.images.some(Boolean);
+            const imgs = normalizeImages(u.images);
             // If unit has no images, or if it was an initial unit whose photos should be enriched
-            if (!hasValid || (matchedInitial && u.images.length === 1 && u.images[0] === '/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg')) {
+            if (imgs.length === 0 || (matchedInitial && imgs.length === 1 && imgs[0] === '/images/hero_bogor_luxury_villa_1790733690294.jpg')) {
               return {
                 ...u,
-                images: matchedInitial?.images || ['/src/assets/images/villa_puncak_view_1790904213657.jpg'],
+                images: matchedInitial?.images || ['/images/villa_puncak_view_1790904213657.jpg'],
               };
             }
-            return u;
+            return { ...u, images: imgs };
           });
         }
       } catch (err) {
@@ -343,8 +349,8 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const addUnit = (data: Omit<Unit, 'id' | 'propertyName' | 'propertyLocation'>) => {
     const prop = properties.find((p) => p.id === data.propertyId);
     const validImages = Array.isArray(data.images) && data.images.filter(Boolean).length > 0
-      ? data.images.filter(Boolean)
-      : (prop?.images && prop.images.length > 0 ? prop.images : ['/src/assets/images/villa_puncak_view_1790904213657.jpg']);
+      ? normalizeImages(data.images)
+      : (prop?.images && prop.images.length > 0 ? prop.images : ['/images/villa_puncak_view_1790904213657.jpg']);
 
     const newUnit: Unit = {
       ...data,
@@ -363,7 +369,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (u.id !== id) return u;
         let finalImages = u.images;
         if (updates.images !== undefined) {
-          const filtered = updates.images.filter(Boolean);
+          const filtered = normalizeImages(updates.images);
           if (filtered.length > 0) {
             finalImages = filtered;
           }
@@ -371,7 +377,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return {
           ...u,
           ...updates,
-          images: finalImages && finalImages.length > 0 ? finalImages : ['/src/assets/images/villa_puncak_view_1790904213657.jpg'],
+          images: finalImages && finalImages.length > 0 ? finalImages : ['/images/villa_puncak_view_1790904213657.jpg'],
         };
       })
     );

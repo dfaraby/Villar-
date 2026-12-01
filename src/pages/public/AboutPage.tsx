@@ -9,7 +9,7 @@ export const AboutPage: React.FC = () => {
       <section className="relative py-24 bg-[#19201E] text-white overflow-hidden">
         <div className="absolute inset-0 opacity-20">
           <img
-            src="/src/assets/images/dest_puncak_tea_1790733733540.jpg"
+            src="/images/dest_puncak_tea_1790733733540.jpg"
             alt="Bogor Landscape"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
@@ -56,7 +56,7 @@ export const AboutPage: React.FC = () => {
 
           <div className="aspect-[4/3] rounded-3xl overflow-hidden shadow-xl border border-[#EAE8E2]">
             <img
-              src="/src/assets/images/hero_bogor_luxury_villa_1790733690294.jpg"
+              src="/images/hero_bogor_luxury_villa_1790733690294.jpg"
               alt="Villaré Philosophy"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"

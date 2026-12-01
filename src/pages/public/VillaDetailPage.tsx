@@ -207,13 +207,13 @@ export const VillaDetailPage: React.FC = () => {
               src={
                 activeUnit?.images?.[0] ||
                 property.images[0] ||
-                '/src/assets/images/villa_puncak_view_1790904213657.jpg'
+                '/images/villa_puncak_view_1790904213657.jpg'
               }
               alt={activeUnit?.name || property.name}
               referrerPolicy="no-referrer"
               onError={(e) => {
                 (e.target as HTMLImageElement).src =
-                  '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+                  '/images/villa_puncak_view_1790904213657.jpg';
               }}
               className="w-full h-full object-cover hover:scale-102 transition-transform duration-500"
             />
@@ -224,13 +224,13 @@ export const VillaDetailPage: React.FC = () => {
                 src={
                   activeUnit?.images?.[1] ||
                   property.images[1] ||
-                  '/src/assets/images/dest_puncak_tea_1790733733540.jpg'
+                  '/images/dest_puncak_tea_1790733733540.jpg'
                 }
                 alt="Villa View"
                 referrerPolicy="no-referrer"
                 onError={(e) => {
                   (e.target as HTMLImageElement).src =
-                    '/src/assets/images/dest_puncak_tea_1790733733540.jpg';
+                    '/images/dest_puncak_tea_1790733733540.jpg';
                 }}
                 className="w-full h-full object-cover hover:scale-102 transition-transform duration-500"
               />
@@ -241,13 +241,13 @@ export const VillaDetailPage: React.FC = () => {
                   activeUnit?.images?.[2] ||
                   property.images[2] ||
                   property.images[0] ||
-                  '/src/assets/images/villa_cisarua_pool_1790733705663.jpg'
+                  '/images/villa_cisarua_pool_1790733705663.jpg'
                 }
                 alt="Villa Surroundings"
                 referrerPolicy="no-referrer"
                 onError={(e) => {
                   (e.target as HTMLImageElement).src =
-                    '/src/assets/images/villa_cisarua_pool_1790733705663.jpg';
+                    '/images/villa_cisarua_pool_1790733705663.jpg';
                 }}
                 className="w-full h-full object-cover hover:scale-102 transition-transform duration-500"
               />
@@ -296,13 +296,13 @@ export const VillaDetailPage: React.FC = () => {
                             src={
                               u.images?.[0] ||
                               property.images[0] ||
-                              '/src/assets/images/villa_puncak_view_1790904213657.jpg'
+                              '/images/villa_puncak_view_1790904213657.jpg'
                             }
                             alt={u.name}
                             onError={(e) => {
                               (e.target as HTMLImageElement).src =
                                 property.images[0] ||
-                                '/src/assets/images/villa_puncak_view_1790904213657.jpg';
+                                '/images/villa_puncak_view_1790904213657.jpg';
                             }}
                             className="w-full h-full object-cover transition-transform duration-300 hover:scale-105"
                           />
