@@ -19,11 +19,12 @@ import {
   X,
   ExternalLink,
   UserPlus,
+  AlertTriangle,
 } from 'lucide-react';
 
 export const OwnerLayout: React.FC = () => {
   const { user, logout } = useAuth();
-  const { notifications, markNotificationAsRead } = useVilla();
+  const { notifications, markNotificationAsRead, dbSyncError, clearDbSyncError } = useVilla();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -258,6 +259,22 @@ export const OwnerLayout: React.FC = () => {
 
         {/* Routed Subpages */}
         <main className="p-4 sm:p-8 flex-1">
+          {dbSyncError && (
+            <div className="mb-6 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start justify-between gap-3 shadow-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{dbSyncError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={clearDbSyncError}
+                className="text-amber-700 hover:text-amber-900 shrink-0"
+                aria-label="Tutup peringatan"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

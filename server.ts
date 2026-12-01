@@ -84,10 +84,20 @@ async function createApp() {
     next();
   });
 
+  // Prevent browser/CDN/proxy caching on all API endpoints for real-time cross-device sync
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+    next();
+  });
+
   // Health endpoint
   app.get(['/api/health', '/api/v1/health'], (_req, res) => {
     res.json({
       status: 'healthy',
+      database: 'cloudsql',
       system: 'Villaré — Villa Rental & Management System',
       timeUTC: new Date().toISOString(),
     });

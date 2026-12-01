@@ -23,6 +23,12 @@ import {
 } from '../data/mockData';
 import { formatIDR, formatDate } from '../utils/format';
 
+export type MutationResult = {
+  success: boolean;
+  error?: string;
+  offline?: boolean;
+};
+
 interface VillaContextType {
   properties: Property[];
   units: Unit[];
@@ -30,14 +36,18 @@ interface VillaContextType {
   payments: Payment[];
   auditLogs: AuditLog[];
   notifications: NotificationItem[];
+  dbSyncStatus: 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+  dbSyncError: string | null;
+  clearDbSyncError: () => void;
+  refreshCatalog: () => Promise<void>;
   // Property management
-  addProperty: (property: Omit<Property, 'id' | 'slug' | 'rating' | 'reviewCount'>) => void;
-  updateProperty: (id: string, updates: Partial<Property>) => void;
-  deleteProperty: (id: string) => void;
+  addProperty: (property: Omit<Property, 'id' | 'slug' | 'rating' | 'reviewCount'>) => Promise<MutationResult>;
+  updateProperty: (id: string, updates: Partial<Property>) => Promise<MutationResult>;
+  deleteProperty: (id: string) => Promise<MutationResult>;
   // Unit management
-  addUnit: (unit: Omit<Unit, 'id' | 'propertyName' | 'propertyLocation'>) => void;
-  updateUnit: (id: string, updates: Partial<Unit>) => void;
-  deleteUnit: (id: string) => void;
+  addUnit: (unit: Omit<Unit, 'id' | 'propertyName' | 'propertyLocation'>) => Promise<MutationResult>;
+  updateUnit: (id: string, updates: Partial<Unit>) => Promise<MutationResult>;
+  deleteUnit: (id: string) => Promise<MutationResult>;
   // Booking management
   createBooking: (bookingData: {
     guestId: string;
@@ -51,16 +61,16 @@ interface VillaContextType {
     numberOfGuests: number;
     notes?: string;
   }) => { success: boolean; booking?: Booking; error?: string };
-  updateBookingStatus: (id: string, status: BookingStatus, actorName?: string) => void;
-  cancelBooking: (id: string, reason?: string) => void;
+  updateBookingStatus: (id: string, status: BookingStatus, actorName?: string) => Promise<MutationResult>;
+  cancelBooking: (id: string, reason?: string) => Promise<MutationResult>;
   // Payment management
   processPayment: (
     bookingId: string,
     method: 'QRIS' | 'Bank Transfer' | 'Virtual Account' | 'E-Wallet',
     proofUrl?: string
   ) => Promise<{ success: boolean; payment: Payment }>;
-  verifyPayment: (paymentId: string, actorName?: string) => void;
-  rejectPayment: (paymentId: string, reason?: string) => void;
+  verifyPayment: (paymentId: string, actorName?: string) => Promise<MutationResult>;
+  rejectPayment: (paymentId: string, reason?: string) => Promise<MutationResult>;
   // Availability & Concurrency control (Prevent double booking)
   checkAvailability: (
     unitId: string,
@@ -103,11 +113,18 @@ const normalizeImages = (imgs?: string[]): string[] =>
   Array.isArray(imgs) ? imgs.filter(Boolean).map(normalizeImageUrl) : [];
 
 export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { token, user } = useAuth();
+  const { token, user, refreshAuthToken } = useAuth();
   const [publicBookedRanges, setPublicBookedRanges] = useState<
     { unitId: string; checkIn: string; checkOut: string }[]
   >([]);
+  const [dbSyncStatus, setDbSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'offline' | 'error'>('idle');
+  const [dbSyncError, setDbSyncError] = useState<string | null>(null);
   const isFetchingRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
+  const inFlightMutationsRef = useRef(0);
+  const mutationEpochRef = useRef(0);
+
+  const clearDbSyncError = useCallback(() => setDbSyncError(null), []);
   const [properties, setProperties] = useState<Property[]>(() => {
     const saved = localStorage.getItem('villare_properties');
     if (saved) {
@@ -325,117 +342,262 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // Sync with Cloud SQL backend on mount, auth change, tab focus, and background interval
-  const refreshFromServer = useCallback(async () => {
-    if (isFetchingRef.current) return;
-    isFetchingRef.current = true;
-    try {
-      const catRes = await fetch('/api/catalog', { headers: { Accept: 'application/json' } });
-      const catType = catRes.headers.get('content-type') || '';
-      if (catRes.ok && catType.includes('application/json')) {
-        const catJson = await catRes.json().catch(() => null);
-        if (catJson?.success) {
-          if (Array.isArray(catJson.properties)) {
-            setProperties(
-              catJson.properties.map((p: Property) => ({
-                ...p,
-                images: normalizeImages(p.images),
-              }))
-            );
-          }
-          if (Array.isArray(catJson.units)) {
-            setUnits(
-              catJson.units.map((u: Unit) => ({
-                ...u,
-                images: normalizeImages(u.images),
-              }))
-            );
-          }
-          if (Array.isArray(catJson.reviews)) {
-            setReviews(catJson.reviews);
-          }
-          if (Array.isArray(catJson.bookedRanges)) {
-            setPublicBookedRanges(catJson.bookedRanges);
-          }
+  const refreshFromServer = useCallback(
+    async (opts?: { force?: boolean }) => {
+      if (isFetchingRef.current) {
+        if (opts?.force) {
+          pendingRefreshRef.current = true;
         }
+        return;
       }
 
-      if (token) {
-        const opRes = await fetch('/api/operational-state', {
+      // Skip background poll while an optimistic mutation is still in flight
+      if (!opts?.force && inFlightMutationsRef.current > 0) {
+        return;
+      }
+
+      isFetchingRef.current = true;
+      const startEpoch = mutationEpochRef.current;
+
+      try {
+        const catRes = await fetch('/api/catalog', {
+          cache: 'no-store',
           headers: {
-            Authorization: `Bearer ${token}`,
             Accept: 'application/json',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
           },
         });
-        const opType = opRes.headers.get('content-type') || '';
-        if (opRes.ok && opType.includes('application/json')) {
-          const opJson = await opRes.json().catch(() => null);
-          if (opJson?.success) {
-            if (Array.isArray(opJson.bookings)) setBookings(opJson.bookings);
-            if (Array.isArray(opJson.payments)) setPayments(opJson.payments);
-            if (Array.isArray(opJson.notifications)) setNotifications(opJson.notifications);
-            if (Array.isArray(opJson.auditLogs) && user?.role === 'OWNER') {
-              setAuditLogs(opJson.auditLogs);
+        const catType = catRes.headers.get('content-type') || '';
+
+        if (!catType.includes('application/json')) {
+          setDbSyncStatus('offline');
+          return;
+        }
+
+        if (catRes.ok) {
+          const catJson = await catRes.json().catch(() => null);
+          if (catJson?.success) {
+            setDbSyncStatus('synced');
+            setDbSyncError(null);
+
+            // Do not overwrite newer local optimistic mutations that occurred during fetch
+            if (startEpoch === mutationEpochRef.current && inFlightMutationsRef.current === 0) {
+              if (Array.isArray(catJson.properties)) {
+                setProperties(
+                  catJson.properties.map((p: Property) => ({
+                    ...p,
+                    images: normalizeImages(p.images),
+                  }))
+                );
+              }
+              if (Array.isArray(catJson.units)) {
+                setUnits(
+                  catJson.units.map((u: Unit) => ({
+                    ...u,
+                    images: normalizeImages(u.images),
+                  }))
+                );
+              }
+              if (Array.isArray(catJson.reviews)) {
+                setReviews(catJson.reviews);
+              }
+              if (Array.isArray(catJson.bookedRanges)) {
+                setPublicBookedRanges(catJson.bookedRanges);
+              }
+            }
+          }
+        } else {
+          const errJson = await catRes.json().catch(() => null);
+          setDbSyncStatus('error');
+          if (errJson?.error) setDbSyncError(errJson.error);
+        }
+
+        if (token) {
+          let activeToken = token;
+          let opRes = await fetch('/api/operational-state', {
+            cache: 'no-store',
+            headers: {
+              Authorization: `Bearer ${activeToken}`,
+              Accept: 'application/json',
+              'Cache-Control': 'no-cache',
+              Pragma: 'no-cache',
+            },
+          });
+          if (opRes.status === 401) {
+            const refreshed = await refreshAuthToken();
+            if (refreshed && refreshed !== activeToken) {
+              activeToken = refreshed;
+              opRes = await fetch('/api/operational-state', {
+                cache: 'no-store',
+                headers: {
+                  Authorization: `Bearer ${activeToken}`,
+                  Accept: 'application/json',
+                  'Cache-Control': 'no-cache',
+                  Pragma: 'no-cache',
+                },
+              });
+            }
+          }
+          const opType = opRes.headers.get('content-type') || '';
+          if (
+            opRes.ok &&
+            opType.includes('application/json') &&
+            startEpoch === mutationEpochRef.current &&
+            inFlightMutationsRef.current === 0
+          ) {
+            const opJson = await opRes.json().catch(() => null);
+            if (opJson?.success) {
+              if (Array.isArray(opJson.bookings)) setBookings(opJson.bookings);
+              if (Array.isArray(opJson.payments)) setPayments(opJson.payments);
+              if (Array.isArray(opJson.notifications)) setNotifications(opJson.notifications);
+              if (Array.isArray(opJson.auditLogs) && user?.role === 'OWNER') {
+                setAuditLogs(opJson.auditLogs);
+              }
             }
           }
         }
+      } catch {
+        setDbSyncStatus('offline');
+      } finally {
+        isFetchingRef.current = false;
+        if (pendingRefreshRef.current) {
+          pendingRefreshRef.current = false;
+          void refreshFromServer({ force: true });
+        }
       }
-    } catch {
-      // Keep cached state if offline
-    } finally {
-      isFetchingRef.current = false;
-    }
-  }, [token, user?.role]);
+    },
+    [token, user?.role, refreshAuthToken]
+  );
+
+  const refreshCatalog = useCallback(async () => {
+    await refreshFromServer({ force: true });
+  }, [refreshFromServer]);
 
   useEffect(() => {
-    refreshFromServer();
+    void refreshFromServer({ force: true });
   }, [refreshFromServer]);
 
   useEffect(() => {
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        refreshFromServer();
+        void refreshFromServer({ force: true });
       }
     };
+    const handleOnline = () => {
+      void refreshFromServer({ force: true });
+    };
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        refreshFromServer();
+        void refreshFromServer();
       }
-    }, 15000);
+    }, 8000);
 
     return () => {
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.clearInterval(intervalId);
     };
   }, [refreshFromServer]);
 
   const apiMutate = useCallback(
-    async (url: string, method: string, body?: unknown) => {
-      if (!token) return null;
+    async (
+      url: string,
+      method: string,
+      body?: unknown
+    ): Promise<{ ok: boolean; data?: any; offline?: boolean; error?: string }> => {
+      let activeToken = token;
+      if (!activeToken) {
+        activeToken = await refreshAuthToken();
+      }
+      if (!activeToken) {
+        const msg = 'Sesi login tidak aktif. Silakan login ulang agar perubahan tersimpan ke database.';
+        setDbSyncStatus('error');
+        setDbSyncError(msg);
+        return { ok: false, error: msg };
+      }
+
+      inFlightMutationsRef.current += 1;
+      mutationEpochRef.current += 1;
+      setDbSyncStatus('syncing');
+
       try {
-        const res = await fetch(url, {
+        let res = await fetch(url, {
           method,
+          cache: 'no-store',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+            Authorization: `Bearer ${activeToken}`,
             Accept: 'application/json',
           },
           body: body !== undefined ? JSON.stringify(body) : undefined,
         });
+
+        if (res.status === 401) {
+          const refreshed = await refreshAuthToken();
+          if (refreshed && refreshed !== activeToken) {
+            activeToken = refreshed;
+            res = await fetch(url, {
+              method,
+              cache: 'no-store',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${activeToken}`,
+                Accept: 'application/json',
+              },
+              body: body !== undefined ? JSON.stringify(body) : undefined,
+            });
+          }
+        }
+
         const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return null;
-        return await res.json().catch(() => null);
+        if (!ct.includes('application/json')) {
+          const offlineMsg =
+            'Server database (/api) tidak aktif di host ini (static hosting). Perubahan hanya tersimpan sementara di browser perangkat ini dan tidak tersinkron ke perangkat lain.';
+          setDbSyncStatus('offline');
+          setDbSyncError(offlineMsg);
+          return { ok: false, offline: true, error: offlineMsg };
+        }
+
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) {
+          const errMsg =
+            data?.error ||
+            (res.status === 413
+              ? 'Ukuran gambar terlalu besar untuk dikirim ke server. Gunakan foto lebih kecil.'
+              : res.status === 401 || res.status === 403
+              ? 'Akses ditolak atau sesi berakhir. Silakan login ulang sebagai Owner.'
+              : `Gagal menyimpan ke database (HTTP ${res.status}).`);
+          setDbSyncStatus('error');
+          setDbSyncError(errMsg);
+          return { ok: false, data, error: errMsg };
+        }
+
+        setDbSyncStatus('synced');
+        setDbSyncError(null);
+        return { ok: true, data };
       } catch {
-        return null;
+        const netMsg =
+          'Koneksi ke server database gagal. Periksa jaringan internet atau pastikan server aplikasi berjalan.';
+        setDbSyncStatus('offline');
+        setDbSyncError(netMsg);
+        return { ok: false, offline: true, error: netMsg };
+      } finally {
+        inFlightMutationsRef.current = Math.max(0, inFlightMutationsRef.current - 1);
+        mutationEpochRef.current += 1;
       }
     },
-    [token]
+    [token, refreshAuthToken]
   );
 
   // Property Actions
-  const addProperty = (data: Omit<Property, 'id' | 'slug' | 'rating' | 'reviewCount'>) => {
+  const addProperty = async (
+    data: Omit<Property, 'id' | 'slug' | 'rating' | 'reviewCount'>
+  ): Promise<MutationResult> => {
     const id = `prop-${Date.now()}`;
     const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const newProp: Property = {
@@ -447,33 +609,66 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     setProperties((prev) => [newProp, ...prev]);
     addAuditLog('CREATE_PROPERTY', `Property ${newProp.name}`, 'Owner', `Menambahkan properti ${newProp.name}`);
-    void apiMutate('/api/properties', 'POST', { ...data, id }).then((json) => {
-      if (json?.success && json.property) {
-        setProperties((prev) => prev.map((p) => (p.id === id ? json.property : p)));
-      }
-    });
+    const result = await apiMutate('/api/properties', 'POST', { ...data, id });
+    if (result.ok && result.data?.property) {
+      setProperties((prev) => prev.map((p) => (p.id === id ? result.data.property : p)));
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    if (!result.offline) {
+      void refreshFromServer({ force: true });
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
-  const updateProperty = (id: string, updates: Partial<Property>) => {
+  const updateProperty = async (id: string, updates: Partial<Property>): Promise<MutationResult> => {
     setProperties((prev) =>
       prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
     );
+    if (typeof updates.name === 'string' || typeof updates.location === 'string') {
+      setUnits((prev) =>
+        prev.map((u) =>
+          u.propertyId === id
+            ? {
+                ...u,
+                ...(typeof updates.name === 'string' ? { propertyName: updates.name } : {}),
+                ...(typeof updates.location === 'string' ? { propertyLocation: updates.location } : {}),
+              }
+            : u
+        )
+      );
+    }
     addAuditLog('UPDATE_PROPERTY', `Property #${id}`, 'Owner', 'Memperbarui data properti');
-    void apiMutate(`/api/properties/${encodeURIComponent(id)}`, 'PATCH', updates).then((json) => {
-      if (json?.success && json.property) {
-        setProperties((prev) => prev.map((p) => (p.id === id ? json.property : p)));
-      }
-    });
+    const result = await apiMutate(`/api/properties/${encodeURIComponent(id)}`, 'PATCH', updates);
+    if (result.ok && result.data?.property) {
+      setProperties((prev) => prev.map((p) => (p.id === id ? result.data.property : p)));
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    if (!result.offline) {
+      void refreshFromServer({ force: true });
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
-  const deleteProperty = (id: string) => {
+  const deleteProperty = async (id: string): Promise<MutationResult> => {
     setProperties((prev) => prev.filter((p) => p.id !== id));
     addAuditLog('DELETE_PROPERTY', `Property #${id}`, 'Owner', 'Menghapus properti');
-    void apiMutate(`/api/properties/${encodeURIComponent(id)}`, 'DELETE');
+    const result = await apiMutate(`/api/properties/${encodeURIComponent(id)}`, 'DELETE');
+    if (result.ok) {
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    if (!result.offline) {
+      void refreshFromServer({ force: true });
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
   // Unit Actions
-  const addUnit = (data: Omit<Unit, 'id' | 'propertyName' | 'propertyLocation'>) => {
+  const addUnit = async (
+    data: Omit<Unit, 'id' | 'propertyName' | 'propertyLocation'>
+  ): Promise<MutationResult> => {
     const id = `unit-${Date.now()}`;
     const prop = properties.find((p) => p.id === data.propertyId);
     const validImages = Array.isArray(data.images) && data.images.filter(Boolean).length > 0
@@ -489,14 +684,24 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     setUnits((prev) => [newUnit, ...prev]);
     addAuditLog('CREATE_UNIT', `Unit ${newUnit.name}`, 'Owner', `Menambahkan unit di ${newUnit.propertyName}`);
-    void apiMutate('/api/units', 'POST', { ...data, id, images: validImages }).then((json) => {
-      if (json?.success && json.unit) {
-        setUnits((prev) => prev.map((u) => (u.id === id ? json.unit : u)));
-      }
-    });
+    const result = await apiMutate('/api/units', 'POST', { ...data, id, images: validImages });
+    if (result.ok && result.data?.unit) {
+      setUnits((prev) => prev.map((u) => (u.id === id ? result.data.unit : u)));
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    if (!result.offline) {
+      void refreshFromServer({ force: true });
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
-  const updateUnit = (id: string, updates: Partial<Unit>) => {
+  const updateUnit = async (id: string, updates: Partial<Unit>): Promise<MutationResult> => {
+    const targetProp =
+      typeof updates.propertyId === 'string'
+        ? properties.find((p) => p.id === updates.propertyId)
+        : undefined;
+
     setUnits((prev) =>
       prev.map((u) => {
         if (u.id !== id) return u;
@@ -510,22 +715,38 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return {
           ...u,
           ...updates,
+          ...(targetProp
+            ? { propertyName: targetProp.name, propertyLocation: targetProp.location }
+            : {}),
           images: finalImages && finalImages.length > 0 ? finalImages : ['/images/villa_puncak_view_1790904213657.jpg'],
         };
       })
     );
     addAuditLog('UPDATE_UNIT', `Unit #${id}`, 'Owner', 'Memperbarui data unit');
-    void apiMutate(`/api/units/${encodeURIComponent(id)}`, 'PATCH', updates).then((json) => {
-      if (json?.success && json.unit) {
-        setUnits((prev) => prev.map((u) => (u.id === id ? json.unit : u)));
-      }
-    });
+    const result = await apiMutate(`/api/units/${encodeURIComponent(id)}`, 'PATCH', updates);
+    if (result.ok && result.data?.unit) {
+      setUnits((prev) => prev.map((u) => (u.id === id ? result.data.unit : u)));
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    if (!result.offline) {
+      void refreshFromServer({ force: true });
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
-  const deleteUnit = (id: string) => {
+  const deleteUnit = async (id: string): Promise<MutationResult> => {
     setUnits((prev) => prev.filter((u) => u.id !== id));
     addAuditLog('DELETE_UNIT', `Unit #${id}`, 'Owner', 'Menghapus unit');
-    void apiMutate(`/api/units/${encodeURIComponent(id)}`, 'DELETE');
+    const result = await apiMutate(`/api/units/${encodeURIComponent(id)}`, 'DELETE');
+    if (result.ok) {
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    if (!result.offline) {
+      void refreshFromServer({ force: true });
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
   // Availability Check to strictly prevent double booking
@@ -680,21 +901,26 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...data,
       id: bookingId,
       paymentId,
-    }).then((json) => {
-      if (json?.success) {
-        if (json.booking) {
-          setBookings((prev) => prev.map((b) => (b.id === bookingId ? json.booking : b)));
+    }).then((result) => {
+      if (result.ok && result.data) {
+        if (result.data.booking) {
+          setBookings((prev) => prev.map((b) => (b.id === bookingId ? result.data.booking : b)));
         }
-        if (json.payment) {
-          setPayments((prev) => prev.map((p) => (p.id === paymentId ? json.payment : p)));
+        if (result.data.payment) {
+          setPayments((prev) => prev.map((p) => (p.id === paymentId ? result.data.payment : p)));
         }
+        void refreshFromServer({ force: true });
       }
     });
 
     return { success: true, booking: newBooking };
   };
 
-  const updateBookingStatus = (id: string, status: BookingStatus, actorName = 'Owner') => {
+  const updateBookingStatus = async (
+    id: string,
+    status: BookingStatus,
+    actorName = 'Owner'
+  ): Promise<MutationResult> => {
     const now = new Date().toISOString();
     const targetBooking = bookings.find((b) => b.id === id);
     const matchingPayment = payments.find((p) => p.bookingId === id);
@@ -791,27 +1017,29 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addNotification('Status Booking Diperbarui', `Booking #${id} diubah statusnya menjadi ${status}`, 'booking', '/owner/bookings');
     }
 
-    void apiMutate(`/api/bookings/${encodeURIComponent(id)}/status`, 'PATCH', {
+    const result = await apiMutate(`/api/bookings/${encodeURIComponent(id)}/status`, 'PATCH', {
       status,
       actorName,
-    }).then((json) => {
-      if (json?.success) {
-        if (json.booking) {
-          setBookings((prev) => prev.map((b) => (b.id === id ? json.booking : b)));
-        }
-        if (json.payment) {
-          setPayments((prev) => {
-            const exists = prev.some((p) => p.id === json.payment.id);
-            return exists
-              ? prev.map((p) => (p.id === json.payment.id ? json.payment : p))
-              : [json.payment, ...prev];
-          });
-        }
-      }
     });
+    if (result.ok && result.data) {
+      if (result.data.booking) {
+        setBookings((prev) => prev.map((b) => (b.id === id ? result.data.booking : b)));
+      }
+      if (result.data.payment) {
+        setPayments((prev) => {
+          const exists = prev.some((p) => p.id === result.data.payment.id);
+          return exists
+            ? prev.map((p) => (p.id === result.data.payment.id ? result.data.payment : p))
+            : [result.data.payment, ...prev];
+        });
+      }
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
-  const cancelBooking = (id: string, reason?: string) => {
+  const cancelBooking = async (id: string, reason?: string): Promise<MutationResult> => {
     setBookings((prev) =>
       prev.map((b) =>
         b.id === id
@@ -825,7 +1053,12 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       )
     );
     addAuditLog('CANCEL_BOOKING', `Booking #${id}`, 'Guest / Owner', `Pembatalan booking. Alasan: ${reason || 'Tidak disebutkan'}`);
-    void apiMutate(`/api/bookings/${encodeURIComponent(id)}/cancel`, 'POST', { reason });
+    const result = await apiMutate(`/api/bookings/${encodeURIComponent(id)}/cancel`, 'POST', { reason });
+    if (result.ok) {
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
   // Payment processing - User submits payment/transfer proof
@@ -891,33 +1124,34 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     addAuditLog('PAYMENT_SUBMITTED', `Payment #${paymentId}`, booking.guestName, `Bukti pembayaran ${method} ${formatIDR(booking.totalPrice)} dikirim, menunggu ACC Owner.`);
     addNotification('Pembayaran Masuk - Menunggu ACC Owner', `${booking.guestName} telah mengirim pembayaran ${method} (${formatIDR(booking.totalPrice)}) untuk booking #${bookingId}. Silakan periksa dan ACC untuk menerbitkan tiket invoice.`, 'payment', '/owner/payments');
 
-    const json = await apiMutate('/api/payments', 'POST', {
+    const result = await apiMutate('/api/payments', 'POST', {
       bookingId,
       method,
       proofUrl,
     });
-    if (json?.success && json.payment) {
+    if (result.ok && result.data?.payment) {
       setPayments((prev) => {
         const idx = prev.findIndex((p) => p.bookingId === bookingId);
         if (idx !== -1) {
           const next = [...prev];
-          next[idx] = json.payment;
+          next[idx] = result.data.payment;
           return next;
         }
-        return [json.payment, ...prev];
+        return [result.data.payment, ...prev];
       });
-      if (json.booking) {
-        setBookings((prev) => prev.map((b) => (b.id === bookingId ? json.booking : b)));
+      if (result.data.booking) {
+        setBookings((prev) => prev.map((b) => (b.id === bookingId ? result.data.booking : b)));
       }
-      return { success: true, payment: json.payment };
+      void refreshFromServer({ force: true });
+      return { success: true, payment: result.data.payment };
     }
 
     return { success: true, payment };
   };
 
-  const verifyPayment = (paymentId: string, actorName = 'Owner') => {
+  const verifyPayment = async (paymentId: string, actorName = 'Owner'): Promise<MutationResult> => {
     const payment = payments.find((p) => p.id === paymentId);
-    if (!payment) return;
+    if (!payment) return { success: false, error: 'Pembayaran tidak ditemukan.' };
 
     setPayments((prev) =>
       prev.map((p) => (p.id === paymentId ? { ...p, status: 'Paid', verifiedAt: new Date().toISOString() } : p))
@@ -939,12 +1173,17 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     addAuditLog('VERIFY_PAYMENT', `Payment #${paymentId}`, actorName, `Verifikasi dan ACC pembayaran berhasil. Tiket & invoice resmi telah diterbitkan.`);
     addNotification('Pembayaran Disetujui (ACC) & Tiket Terbit!', `Pembayaran untuk booking #${payment.bookingId} telah disetujui oleh Owner. Tiket reservasi dan invoice resmi siap diunduh!`, 'payment', `/invoices/${payment.bookingId}`);
-    void apiMutate(`/api/payments/${encodeURIComponent(paymentId)}/verify`, 'POST', { actorName });
+    const result = await apiMutate(`/api/payments/${encodeURIComponent(paymentId)}/verify`, 'POST', { actorName });
+    if (result.ok) {
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
-  const rejectPayment = (paymentId: string, reason?: string) => {
+  const rejectPayment = async (paymentId: string, reason?: string): Promise<MutationResult> => {
     const payment = payments.find((p) => p.id === paymentId);
-    if (!payment) return;
+    if (!payment) return { success: false, error: 'Pembayaran tidak ditemukan.' };
 
     setPayments((prev) =>
       prev.map((p) => (p.id === paymentId ? { ...p, status: 'Rejected', notes: reason } : p))
@@ -963,7 +1202,12 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     addAuditLog('REJECT_PAYMENT', `Payment #${paymentId}`, 'Owner', `Menolak pembayaran. Alasan: ${reason || 'Bukti tidak valid'}`);
-    void apiMutate(`/api/payments/${encodeURIComponent(paymentId)}/reject`, 'POST', { reason });
+    const result = await apiMutate(`/api/payments/${encodeURIComponent(paymentId)}/reject`, 'POST', { reason });
+    if (result.ok) {
+      void refreshFromServer({ force: true });
+      return { success: true };
+    }
+    return { success: false, error: result.error, offline: result.offline };
   };
 
   // Excel Export Handler using SheetJS (XLSX)
@@ -1158,7 +1402,9 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `/villas/${reviewData.propertyId}`
     );
 
-    void apiMutate('/api/reviews', 'POST', { ...reviewData, id: reviewId });
+    void apiMutate('/api/reviews', 'POST', { ...reviewData, id: reviewId }).then((res) => {
+      if (res.ok) void refreshFromServer({ force: true });
+    });
 
     return { success: true, review: newReview };
   };
@@ -1181,6 +1427,10 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         auditLogs,
         notifications,
         reviews,
+        dbSyncStatus,
+        dbSyncError,
+        clearDbSyncError,
+        refreshCatalog,
         addProperty,
         updateProperty,
         deleteProperty,

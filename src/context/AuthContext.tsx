@@ -40,6 +40,7 @@ interface AuthContextType {
   revokeInvitation: (invitationId: string) => Promise<{ success: boolean; error?: string }>;
   getInvitations: () => OwnerInvitation[];
   verifyInvitationToken: (token: string) => Promise<{ valid: boolean; code: VerificationCode; invitation?: OwnerInvitation; error?: string }>;
+  refreshAuthToken: () => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -92,20 +93,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [token, setToken] = useState<string | null>(() => {
     return localStorage.getItem('villare_auth_token') || null;
   });
-  const [isFirebaseSession, setIsFirebaseSession] = useState<boolean>(false);
+  const [isFirebaseSession, setIsFirebaseSession] = useState<boolean>(() => {
+    return localStorage.getItem('villare_auth_provider') === 'firebase';
+  });
 
   // Ensure accounts are seeded in local fallback storage on mount
   useEffect(() => {
     ensureSeededAccounts();
   }, []);
 
+  const refreshAuthToken = useCallback(async (): Promise<string | null> => {
+    if (auth.currentUser) {
+      try {
+        const freshToken = await auth.currentUser.getIdToken(true);
+        setIsFirebaseSession(true);
+        localStorage.setItem('villare_auth_provider', 'firebase');
+        localStorage.removeItem('villare_auth_token');
+        setToken(freshToken);
+        return freshToken;
+      } catch {
+        return null;
+      }
+    }
+    return token;
+  }, [token]);
+
   // Keep in-memory Firebase ID token refreshed if a Firebase Auth user is active
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (fbUser && !localStorage.getItem('villare_auth_token')) {
+      if (fbUser && (localStorage.getItem('villare_auth_provider') === 'firebase' || !localStorage.getItem('villare_auth_token'))) {
         try {
           const idToken = await fbUser.getIdToken();
           setIsFirebaseSession(true);
+          localStorage.setItem('villare_auth_provider', 'firebase');
+          localStorage.removeItem('villare_auth_token');
           setToken(idToken);
         } catch {
           // ignore
@@ -114,6 +135,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     return () => unsubscribe();
   }, []);
+
+  // Proactively refresh Firebase ID token every 45 minutes while active
+  useEffect(() => {
+    if (!isFirebaseSession) return;
+    const refreshId = window.setInterval(() => {
+      if (auth.currentUser) {
+        void refreshAuthToken();
+      }
+    }, 45 * 60 * 1000);
+    return () => window.clearInterval(refreshId);
+  }, [isFirebaseSession, refreshAuthToken]);
 
   const hydratedTokenRef = useRef<string | null>(null);
 
@@ -125,13 +157,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const generatedToken = `mock-jwt-token-${user.role.toLowerCase()}-${user.id}`;
         setToken(generatedToken);
         localStorage.setItem('villare_auth_token', generatedToken);
+        localStorage.setItem('villare_auth_provider', 'password');
       } else {
+        localStorage.setItem('villare_auth_provider', 'firebase');
         localStorage.removeItem('villare_auth_token');
       }
     } else {
       hydratedTokenRef.current = null;
       localStorage.removeItem('villare_user');
       localStorage.removeItem('villare_auth_token');
+      localStorage.removeItem('villare_auth_provider');
       localStorage.removeItem('villare_temp_cache');
       setToken(null);
     }
@@ -141,12 +176,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const syncUserFromServer = useCallback(async () => {
     if (!token) return;
     try {
-      const res = await fetch('/api/users/me', {
+      let activeToken = token;
+      let res = await fetch('/api/users/me', {
+        cache: 'no-store',
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${activeToken}`,
           Accept: 'application/json',
+          'Cache-Control': 'no-cache',
         },
       });
+      if (res.status === 401 && auth.currentUser) {
+        const refreshed = await refreshAuthToken();
+        if (refreshed) {
+          activeToken = refreshed;
+          res = await fetch('/api/users/me', {
+            cache: 'no-store',
+            headers: {
+              Authorization: `Bearer ${activeToken}`,
+              Accept: 'application/json',
+              'Cache-Control': 'no-cache',
+            },
+          });
+        }
+      }
       const ct = res.headers.get('content-type') || '';
       if (!res.ok || !ct.includes('application/json')) return;
       const json = await res.json().catch(() => null);
@@ -168,7 +220,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // Keep cached user if server unreachable
     }
-  }, [token]);
+  }, [token, refreshAuthToken]);
 
   useEffect(() => {
     if (!token || !user) return;
@@ -224,6 +276,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && json.user) {
+        localStorage.setItem('villare_auth_provider', 'firebase');
+        localStorage.removeItem('villare_auth_token');
         setIsFirebaseSession(true);
         setToken(idToken);
         setUser(json.user);
@@ -529,6 +583,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         revokeInvitation,
         getInvitations,
         verifyInvitationToken,
+        refreshAuthToken,
       }}
     >
       {children}

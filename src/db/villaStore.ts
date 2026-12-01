@@ -1,4 +1,4 @@
-import { desc, eq, or, sql } from 'drizzle-orm';
+import { asc, desc, eq, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   auditLogs,
@@ -377,9 +377,9 @@ async function writeAuditAndNotif(opts: {
 export async function getPublicCatalog() {
   await ensureSeedVillaData();
   const [propRows, unitRows, reviewRows, bookingRows] = await Promise.all([
-    db.select().from(properties).orderBy(desc(properties.createdAt)),
-    db.select().from(units).orderBy(desc(units.createdAt)),
-    db.select().from(reviews).orderBy(desc(reviews.createdAt)),
+    db.select().from(properties).orderBy(desc(properties.createdAt), asc(properties.id)),
+    db.select().from(units).orderBy(desc(units.createdAt), asc(units.id)),
+    db.select().from(reviews).orderBy(desc(reviews.createdAt), asc(reviews.id)),
     db
       .select({
         unitId: bookings.unitId,
@@ -531,17 +531,41 @@ export async function updatePropertyRecord(
   actorName = 'Owner'
 ): Promise<Property | null> {
   await ensureSeedVillaData();
+  const [existing] = await db.select().from(properties).where(eq(properties.id, id)).limit(1);
+  if (!existing) return null;
+
   const setPayload: Record<string, unknown> = { updatedAt: new Date() };
-  if (typeof updates.name === 'string') setPayload.name = updates.name;
-  if (typeof updates.slug === 'string') setPayload.slug = updates.slug;
+  if (typeof updates.name === 'string' && updates.name.trim()) {
+    setPayload.name = updates.name.trim();
+    if (typeof updates.slug !== 'string') {
+      const nextSlug = updates.name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      if (nextSlug) setPayload.slug = nextSlug;
+    }
+  }
+  if (typeof updates.slug === 'string' && updates.slug.trim()) {
+    setPayload.slug = updates.slug.trim();
+  }
   if (typeof updates.description === 'string') setPayload.description = updates.description;
-  if (typeof updates.location === 'string') setPayload.location = updates.location;
+  if (typeof updates.location === 'string' && updates.location.trim()) {
+    setPayload.location = updates.location.trim();
+  }
   if (typeof updates.address === 'string') setPayload.address = updates.address;
-  if (typeof updates.latitude === 'number') setPayload.latitude = updates.latitude;
-  if (typeof updates.longitude === 'number') setPayload.longitude = updates.longitude;
+  if (typeof updates.latitude === 'number' && Number.isFinite(updates.latitude)) {
+    setPayload.latitude = updates.latitude;
+  }
+  if (typeof updates.longitude === 'number' && Number.isFinite(updates.longitude)) {
+    setPayload.longitude = updates.longitude;
+  }
   if (Array.isArray(updates.facilities)) setPayload.facilities = updates.facilities;
   if (Array.isArray(updates.rules)) setPayload.rules = updates.rules;
-  if (Array.isArray(updates.images)) setPayload.images = updates.images;
+  if (Array.isArray(updates.images)) {
+    const filtered = updates.images.filter(Boolean);
+    if (filtered.length > 0) setPayload.images = filtered;
+  }
   if (typeof updates.status === 'string') setPayload.status = updates.status;
   if (typeof updates.featured === 'boolean') setPayload.featured = updates.featured;
 
@@ -551,6 +575,26 @@ export async function updatePropertyRecord(
     .where(eq(properties.id, id))
     .returning();
   if (!updated) return null;
+
+  // Cascade name / location changes to child units, bookings, and reviews
+  const unitCascade: Record<string, unknown> = {};
+  if (updated.name !== existing.name) unitCascade.propertyName = updated.name;
+  if (updated.location !== existing.location) unitCascade.propertyLocation = updated.location;
+  if (Object.keys(unitCascade).length > 0) {
+    await db
+      .update(units)
+      .set({ ...unitCascade, updatedAt: new Date() })
+      .where(eq(units.propertyId, id));
+  }
+  if (updated.name !== existing.name) {
+    await Promise.all([
+      db
+        .update(bookings)
+        .set({ propertyName: updated.name, updatedAt: new Date() })
+        .where(eq(bookings.propertyId, id)),
+      db.update(reviews).set({ propertyName: updated.name }).where(eq(reviews.propertyId, id)),
+    ]);
+  }
 
   await writeAuditAndNotif({
     audit: {
@@ -603,10 +647,10 @@ export async function createUnitRecord(
       name: data.name,
       unitNumber: data.unitNumber,
       description: data.description,
-      price: data.price,
-      capacity: data.capacity,
-      bedrooms: data.bedrooms,
-      bathrooms: data.bathrooms,
+      price: Math.max(0, Math.round(Number(data.price) || 0)),
+      capacity: Math.max(1, Math.round(Number(data.capacity) || 1)),
+      bedrooms: Math.max(1, Math.round(Number(data.bedrooms) || 1)),
+      bathrooms: Math.max(1, Math.round(Number(data.bathrooms) || 1)),
       amenities: data.amenities || [],
       images: validImages,
       status: data.status || 'Available',
@@ -637,16 +681,44 @@ export async function updateUnitRecord(
   if (!existing) return null;
 
   const setPayload: Record<string, unknown> = { updatedAt: new Date() };
-  if (typeof updates.propertyId === 'string') setPayload.propertyId = updates.propertyId;
+  if (typeof updates.propertyId === 'string' && updates.propertyId.trim()) {
+    const nextPropId = updates.propertyId.trim();
+    setPayload.propertyId = nextPropId;
+    if (typeof updates.propertyName !== 'string' || typeof updates.propertyLocation !== 'string') {
+      const [parentProp] = await db
+        .select()
+        .from(properties)
+        .where(eq(properties.id, nextPropId))
+        .limit(1);
+      if (parentProp) {
+        if (typeof updates.propertyName !== 'string') setPayload.propertyName = parentProp.name;
+        if (typeof updates.propertyLocation !== 'string') {
+          setPayload.propertyLocation = parentProp.location;
+        }
+      }
+    }
+  }
   if (typeof updates.propertyName === 'string') setPayload.propertyName = updates.propertyName;
-  if (typeof updates.propertyLocation === 'string') setPayload.propertyLocation = updates.propertyLocation;
-  if (typeof updates.name === 'string') setPayload.name = updates.name;
+  if (typeof updates.propertyLocation === 'string') {
+    setPayload.propertyLocation = updates.propertyLocation;
+  }
+  if (typeof updates.name === 'string' && updates.name.trim()) {
+    setPayload.name = updates.name.trim();
+  }
   if (typeof updates.unitNumber === 'string') setPayload.unitNumber = updates.unitNumber;
   if (typeof updates.description === 'string') setPayload.description = updates.description;
-  if (typeof updates.price === 'number') setPayload.price = updates.price;
-  if (typeof updates.capacity === 'number') setPayload.capacity = updates.capacity;
-  if (typeof updates.bedrooms === 'number') setPayload.bedrooms = updates.bedrooms;
-  if (typeof updates.bathrooms === 'number') setPayload.bathrooms = updates.bathrooms;
+  if (updates.price !== undefined && Number.isFinite(Number(updates.price))) {
+    setPayload.price = Math.max(0, Math.round(Number(updates.price)));
+  }
+  if (updates.capacity !== undefined && Number.isFinite(Number(updates.capacity))) {
+    setPayload.capacity = Math.max(1, Math.round(Number(updates.capacity)));
+  }
+  if (updates.bedrooms !== undefined && Number.isFinite(Number(updates.bedrooms))) {
+    setPayload.bedrooms = Math.max(1, Math.round(Number(updates.bedrooms)));
+  }
+  if (updates.bathrooms !== undefined && Number.isFinite(Number(updates.bathrooms))) {
+    setPayload.bathrooms = Math.max(1, Math.round(Number(updates.bathrooms)));
+  }
   if (Array.isArray(updates.amenities)) setPayload.amenities = updates.amenities;
   if (Array.isArray(updates.images)) {
     const filtered = updates.images.filter(Boolean);
@@ -656,6 +728,16 @@ export async function updateUnitRecord(
 
   const [updated] = await db.update(units).set(setPayload).where(eq(units.id, id)).returning();
   if (!updated) return null;
+
+  if (updated.name !== existing.name) {
+    await Promise.all([
+      db
+        .update(bookings)
+        .set({ unitName: updated.name, updatedAt: new Date() })
+        .where(eq(bookings.unitId, id)),
+      db.update(reviews).set({ unitName: updated.name }).where(eq(reviews.unitId, id)),
+    ]);
+  }
 
   await writeAuditAndNotif({
     audit: {

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useVilla } from '../../context/VillaContext';
 import { Property, PropertyStatus } from '../../types';
-import { Plus, Edit2, Trash2, Search, MapPin, Star, X, Check } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, MapPin, X, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 
 export const OwnerProperties: React.FC = () => {
   const { properties, addProperty, updateProperty, deleteProperty } = useVilla();
@@ -9,6 +9,8 @@ export const OwnerProperties: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProperty, setEditingProperty] = useState<Property | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -63,8 +65,10 @@ export const OwnerProperties: React.FC = () => {
     setModalOpen(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveFeedback(null);
+    setIsSaving(true);
 
     const facilitiesArray = formData.facilities.split(',').map((f) => f.trim()).filter(Boolean);
     const rulesArray = formData.rules.split(',').map((r) => r.trim()).filter(Boolean);
@@ -78,40 +82,62 @@ export const OwnerProperties: React.FC = () => {
       }
     }
 
-    if (editingProperty) {
-      updateProperty(editingProperty.id, {
-        name: formData.name,
-        description: formData.description,
-        location: formData.location,
-        address: formData.address,
-        latitude: Number(formData.latitude),
-        longitude: Number(formData.longitude),
-        facilities: facilitiesArray,
-        rules: rulesArray,
-        images: imagesArray,
-        status: formData.status,
+    const res = editingProperty
+      ? await updateProperty(editingProperty.id, {
+          name: formData.name,
+          description: formData.description,
+          location: formData.location,
+          address: formData.address,
+          latitude: Number(formData.latitude),
+          longitude: Number(formData.longitude),
+          facilities: facilitiesArray,
+          rules: rulesArray,
+          images: imagesArray,
+          status: formData.status,
+        })
+      : await addProperty({
+          name: formData.name,
+          description: formData.description,
+          location: formData.location,
+          address: formData.address,
+          latitude: Number(formData.latitude),
+          longitude: Number(formData.longitude),
+          facilities: facilitiesArray,
+          rules: rulesArray,
+          images: imagesArray,
+          status: formData.status,
+        });
+
+    setIsSaving(false);
+    setModalOpen(false);
+    if (res.success) {
+      setSaveFeedback({
+        type: 'success',
+        message: `Properti "${formData.name}" berhasil disimpan dan disinkronkan ke database.`,
       });
     } else {
-      addProperty({
-        name: formData.name,
-        description: formData.description,
-        location: formData.location,
-        address: formData.address,
-        latitude: Number(formData.latitude),
-        longitude: Number(formData.longitude),
-        facilities: facilitiesArray,
-        rules: rulesArray,
-        images: imagesArray,
-        status: formData.status,
+      setSaveFeedback({
+        type: 'error',
+        message: res.error || 'Gagal menyinkronkan properti ke database.',
       });
     }
-
-    setModalOpen(false);
   };
 
-  const handleDelete = (id: string, name: string) => {
+  const handleDelete = async (id: string, name: string) => {
     if (window.confirm(`Yakin ingin menghapus properti "${name}"?`)) {
-      deleteProperty(id);
+      setSaveFeedback(null);
+      const res = await deleteProperty(id);
+      if (res.success) {
+        setSaveFeedback({
+          type: 'success',
+          message: `Properti "${name}" berhasil dihapus dari database.`,
+        });
+      } else {
+        setSaveFeedback({
+          type: 'error',
+          message: res.error || 'Gagal menghapus properti dari database.',
+        });
+      }
     }
   };
 
@@ -136,6 +162,32 @@ export const OwnerProperties: React.FC = () => {
           <span>Tambah Properti Baru</span>
         </button>
       </div>
+
+      {saveFeedback && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs flex items-center justify-between gap-3 ${
+            saveFeedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {saveFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            )}
+            <span>{saveFeedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSaveFeedback(null)}
+            className="text-neutral-400 hover:text-neutral-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Search Bar */}
       <div className="bg-white p-4 rounded-2xl border border-[#EAE8E2] shadow-sm flex items-center justify-between gap-4">
@@ -369,9 +421,11 @@ export const OwnerProperties: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#19201E] hover:bg-[#B8935A] text-white text-xs font-semibold rounded-xl transition-colors"
+                  disabled={isSaving}
+                  className="px-5 py-2 bg-[#19201E] hover:bg-[#B8935A] disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-2"
                 >
-                  Simpan Properti
+                  {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isSaving ? 'Menyimpan...' : 'Simpan Properti'}</span>
                 </button>
               </div>
             </form>

@@ -3,11 +3,11 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useVilla } from '../context/VillaContext';
 import { UserAvatar } from '../components/common/UserAvatar';
-import { Home, Compass, CalendarCheck, CreditCard, User, LogOut, Bell } from 'lucide-react';
+import { Home, Compass, CalendarCheck, CreditCard, User, LogOut, Bell, AlertTriangle, X } from 'lucide-react';
 
 export const GuestLayout: React.FC = () => {
   const { user, logout } = useAuth();
-  const { notifications } = useVilla();
+  const { notifications, dbSyncError, clearDbSyncError } = useVilla();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -109,6 +109,22 @@ export const GuestLayout: React.FC = () => {
 
       {/* Main Content */}
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full">
+        {dbSyncError && (
+          <div className="mb-6 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>{dbSyncError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={clearDbSyncError}
+              className="text-amber-700 hover:text-amber-900 shrink-0"
+              aria-label="Tutup peringatan"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

@@ -16,7 +16,9 @@ import {
   Check,
   Sparkles,
   Star,
-  ExternalLink,
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
 } from 'lucide-react';
 
 // Preset sample photos showcasing both the villa architecture and scenery
@@ -105,6 +107,8 @@ export const OwnerUnits: React.FC = () => {
   // Custom Image URL Input State
   const [customImageUrl, setCustomImageUrl] = useState('');
   const [showPresetGallery, setShowPresetGallery] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -211,19 +215,39 @@ export const OwnerUnits: React.FC = () => {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const result = event.target?.result as string;
-        if (result && !formData.images.includes(result)) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const rawDataUrl = event.target?.result as string;
+      if (!rawDataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const maxWidth = 1280;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
           setFormData((prev) => ({
             ...prev,
-            images: [result, ...prev.images],
+            images: prev.images.includes(rawDataUrl) ? prev.images : [rawDataUrl, ...prev.images],
           }));
+          return;
         }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        setFormData((prev) => ({
+          ...prev,
+          images: prev.images.includes(compressed) ? prev.images : [compressed, ...prev.images],
+        }));
       };
-      reader.readAsDataURL(file);
-    }
+      img.onerror = () => {
+        setSaveFeedback({ type: 'error', message: 'File gambar tidak valid atau gagal diproses.' });
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleRemoveImage = (indexToRemove: number) => {
@@ -253,8 +277,10 @@ export const OwnerUnits: React.FC = () => {
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveFeedback(null);
+    setIsSaving(true);
     const amenitiesArr = formData.amenities.split(',').map((a) => a.trim()).filter(Boolean);
 
     // Guaranteed safe images array: never empty!
@@ -267,45 +293,80 @@ export const OwnerUnits: React.FC = () => {
           : ['/images/villa_puncak_view_1790904213657.jpg'];
     }
 
-    if (editingUnit) {
-      updateUnit(editingUnit.id, {
-        propertyId: formData.propertyId,
-        name: formData.name,
-        unitNumber: formData.unitNumber,
-        description: formData.description,
-        price: Number(formData.price),
-        capacity: Number(formData.capacity),
-        bedrooms: Number(formData.bedrooms),
-        bathrooms: Number(formData.bathrooms),
-        amenities: amenitiesArr,
-        images: finalImages,
-        status: formData.status,
+    const res = editingUnit
+      ? await updateUnit(editingUnit.id, {
+          propertyId: formData.propertyId,
+          name: formData.name,
+          unitNumber: formData.unitNumber,
+          description: formData.description,
+          price: Number(formData.price),
+          capacity: Number(formData.capacity),
+          bedrooms: Number(formData.bedrooms),
+          bathrooms: Number(formData.bathrooms),
+          amenities: amenitiesArr,
+          images: finalImages,
+          status: formData.status,
+        })
+      : await addUnit({
+          propertyId: formData.propertyId,
+          name: formData.name,
+          unitNumber: formData.unitNumber,
+          description: formData.description,
+          price: Number(formData.price),
+          capacity: Number(formData.capacity),
+          bedrooms: Number(formData.bedrooms),
+          bathrooms: Number(formData.bathrooms),
+          amenities: amenitiesArr,
+          images: finalImages,
+          status: formData.status,
+        });
+
+    setIsSaving(false);
+    setModalOpen(false);
+    if (res.success) {
+      setSaveFeedback({
+        type: 'success',
+        message: `Unit "${formData.name}" berhasil disimpan dan disinkronkan ke database.`,
       });
     } else {
-      addUnit({
-        propertyId: formData.propertyId,
-        name: formData.name,
-        unitNumber: formData.unitNumber,
-        description: formData.description,
-        price: Number(formData.price),
-        capacity: Number(formData.capacity),
-        bedrooms: Number(formData.bedrooms),
-        bathrooms: Number(formData.bathrooms),
-        amenities: amenitiesArr,
-        images: finalImages,
-        status: formData.status,
+      setSaveFeedback({
+        type: 'error',
+        message: res.error || 'Perubahan gagal disinkronkan ke database.',
       });
     }
-    setModalOpen(false);
   };
 
-  const handleQuickStatusChange = (id: string, newStatus: UnitStatus) => {
-    updateUnit(id, { status: newStatus });
+  const handleQuickStatusChange = async (id: string, newStatus: UnitStatus) => {
+    setSaveFeedback(null);
+    const res = await updateUnit(id, { status: newStatus });
+    if (res.success) {
+      setSaveFeedback({
+        type: 'success',
+        message: 'Status unit berhasil diperbarui dan disinkronkan ke database.',
+      });
+    } else {
+      setSaveFeedback({
+        type: 'error',
+        message: res.error || 'Gagal menyinkronkan perubahan status unit ke database.',
+      });
+    }
   };
 
-  const handleDelete = (id: string, name: string) => {
+  const handleDelete = async (id: string, name: string) => {
     if (window.confirm(`Yakin ingin menghapus unit "${name}"?`)) {
-      deleteUnit(id);
+      setSaveFeedback(null);
+      const res = await deleteUnit(id);
+      if (res.success) {
+        setSaveFeedback({
+          type: 'success',
+          message: `Unit "${name}" berhasil dihapus dari database.`,
+        });
+      } else {
+        setSaveFeedback({
+          type: 'error',
+          message: res.error || 'Gagal menghapus unit dari database.',
+        });
+      }
     }
   };
 
@@ -330,6 +391,32 @@ export const OwnerUnits: React.FC = () => {
           <span>Tambah Unit Baru</span>
         </button>
       </div>
+
+      {saveFeedback && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs flex items-center justify-between gap-3 ${
+            saveFeedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {saveFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            )}
+            <span>{saveFeedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSaveFeedback(null)}
+            className="text-neutral-400 hover:text-neutral-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="bg-white p-4 rounded-2xl border border-[#EAE8E2] shadow-sm flex flex-col md:flex-row items-center justify-between gap-3">
@@ -823,9 +910,11 @@ export const OwnerUnits: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 bg-[#19201E] hover:bg-[#B8935A] text-white text-xs font-semibold rounded-xl transition-colors shadow-sm"
+                  disabled={isSaving}
+                  className="px-6 py-2.5 bg-[#19201E] hover:bg-[#B8935A] disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-colors shadow-sm flex items-center gap-2"
                 >
-                  Simpan Unit
+                  {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isSaving ? 'Menyimpan...' : 'Simpan Unit'}</span>
                 </button>
               </div>
             </form>
