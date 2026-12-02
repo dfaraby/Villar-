@@ -17,7 +17,49 @@ import {
   ShieldCheck,
   AlertCircle,
   FileCheck,
+  Trash2,
+  Image as ImageIcon,
 } from 'lucide-react';
+
+async function readAndCompressProofImage(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Gagal membaca file gambar.'));
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.readAsDataURL(file);
+  });
+
+  // Skip compression if already compact (< 350 KB)
+  if (dataUrl.length < 480_000) return dataUrl;
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1280;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const scale = Math.min(maxDim / width, maxDim / height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
 
 export const PaymentPage: React.FC = () => {
   const { bookingId } = useParams<{ bookingId: string }>();
@@ -31,10 +73,12 @@ export const PaymentPage: React.FC = () => {
   const [selectedEwallet, setSelectedEwallet] = useState<'GoPay' | 'OVO' | 'Dana'>('GoPay');
   const [copied, setCopied] = useState(false);
   const [proofFile, setProofFile] = useState<string | null>(null);
+  const [proofFileName, setProofFileName] = useState<string>('');
+  const [proofError, setProofError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [qrisDataUrl, setQrisDataUrl] = useState<string>('');
 
-  const qrCanvasRef = useRef<HTMLCanvasElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Generate dynamic QRIS string data
   useEffect(() => {
@@ -75,9 +119,59 @@ export const PaymentPage: React.FC = () => {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleProofFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type.toLowerCase())) {
+      setProofError('Format foto harus JPG, PNG, atau WEBP.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setProofError('Ukuran foto maksimal 5MB.');
+      return;
+    }
+
+    try {
+      setProofError(null);
+      const encoded = await readAndCompressProofImage(file);
+      setProofFile(encoded);
+      setProofFileName(file.name);
+    } catch {
+      setProofError('Gagal memproses foto bukti pembayaran. Silakan pilih file lain.');
+    }
+  };
+
+  const handleClearProofFile = () => {
+    setProofFile(null);
+    setProofFileName('');
+    setProofError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const handleSimulatePayment = async () => {
+    if (!proofFile) {
+      setProofError(
+        `Mohon unggah foto bukti pembayaran ${paymentMethod} terlebih dahulu agar Owner dapat memastikan pembayaran Anda benar-benar masuk.`
+      );
+      return;
+    }
+
+    const providerLabel =
+      paymentMethod === 'QRIS'
+        ? 'Villaré QRIS Merchant #98721'
+        : paymentMethod === 'Virtual Account'
+        ? `${selectedBank} Virtual Account`
+        : paymentMethod === 'Bank Transfer'
+        ? 'BCA Manual Transfer'
+        : `${selectedEwallet} E-Wallet`;
+
+    setProofError(null);
     setIsProcessing(true);
-    await processPayment(booking.id, paymentMethod, proofFile || undefined);
+    await processPayment(booking.id, paymentMethod, proofFile, providerLabel);
     setIsProcessing(false);
     setShowSubmittedModal(true);
   };
@@ -224,7 +318,7 @@ export const PaymentPage: React.FC = () => {
                 </div>
 
                 <div className="p-3 bg-amber-50/80 border border-amber-200/80 rounded-xl text-[11px] text-amber-800 text-left">
-                  <strong>Catatan Development:</strong> QRIS ini dibuat dinamis dengan nominal pas <strong>{formatIDR(booking.totalPrice)}</strong>. Gunakan tombol konfirmasi di bawah untuk simulasi langsung.
+                  <strong>Instruksi QRIS:</strong> QRIS ini dibuat dinamis dengan nominal pas <strong>{formatIDR(booking.totalPrice)}</strong>. Setelah scan & bayar, unggah foto/screenshot bukti pembayaran di kolom bawah agar Owner dapat segera melakukan ACC.
                 </div>
               </div>
             )}
@@ -300,33 +394,6 @@ export const PaymentPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
-
-                {/* Upload Proof Simulation */}
-                <div className="p-4 bg-white rounded-2xl border border-dashed border-[#DDD7CC] text-center space-y-2">
-                  <Upload className="w-6 h-6 text-[#B8935A] mx-auto" />
-                  <p className="text-xs font-semibold text-neutral-800">Unggah Bukti Transfer</p>
-                  <p className="text-[11px] text-neutral-500">Format JPG, PNG, atau PDF (Maks. 5MB)</p>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          if (typeof reader.result === 'string') {
-                            setProofFile(reader.result);
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                      }
-                    }}
-                    className="text-xs text-neutral-500 mx-auto file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:bg-[#19201E] file:text-white cursor-pointer"
-                  />
-                  {proofFile && (
-                    <p className="text-[11px] text-emerald-600 font-medium">✓ Bukti transfer berhasil dipilih</p>
-                  )}
-                </div>
               </div>
             )}
 
@@ -351,10 +418,75 @@ export const PaymentPage: React.FC = () => {
                 </div>
 
                 <div className="p-4 bg-[#FAF8F5] border border-[#EBE3D5] rounded-2xl text-xs text-neutral-700 leading-relaxed">
-                  Permintaan pembayaran akan dikirimkan langsung ke nomor ponsel terdaftar Anda (<strong>{booking.guestPhone}</strong>). Pastikan aplikasi {selectedEwallet} Anda aktif.
+                  Kirim pembayaran ke akun merchant <strong>Villaré ({selectedEwallet})</strong> sesuai total tagihan menggunakan nomor terdaftar Anda (<strong>{booking.guestPhone || '-'}</strong>), lalu unggah bukti transaksi di bawah.
                 </div>
               </div>
             )}
+
+            {/* Upload Foto Bukti Pembayaran (Aktif untuk SEMUA Metode Pembayaran) */}
+            <div className="p-5 bg-[#FAF8F5] rounded-2xl border border-dashed border-[#D6CEC0] space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-white border border-[#EAE8E2] flex items-center justify-center shrink-0">
+                    <Upload className="w-4 h-4 text-[#B8935A]" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-[#19201E]">
+                      Unggah Foto Bukti Pembayaran ({paymentMethod}) <span className="text-rose-600">*</span>
+                    </p>
+                    <p className="text-[11px] text-neutral-500">
+                      Wajib lampirkan screenshot / foto struk (JPG, PNG, WEBP maks. 5MB) agar Owner dapat memverifikasi dana masuk.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {!proofFile ? (
+                <div className="flex flex-col items-center justify-center p-4 bg-white rounded-xl border border-[#EAE8E2] text-center space-y-2">
+                  <ImageIcon className="w-6 h-6 text-neutral-400" />
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/jpg,image/webp"
+                    onChange={handleProofFileChange}
+                    className="text-xs text-neutral-600 max-w-full file:mr-3 file:py-1.5 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#19201E] file:text-white hover:file:bg-[#B8935A] cursor-pointer"
+                  />
+                </div>
+              ) : (
+                <div className="p-3 bg-white rounded-xl border border-emerald-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-xs font-semibold text-emerald-700 truncate">
+                        Bukti terlampir{proofFileName ? `: ${proofFileName}` : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleClearProofFile}
+                      className="px-2.5 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50 rounded-lg inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus / Ganti</span>
+                    </button>
+                  </div>
+                  <div className="rounded-xl overflow-hidden border border-neutral-200 bg-neutral-50 max-h-56 flex items-center justify-center">
+                    <img
+                      src={proofFile}
+                      alt="Pratinjau Bukti Pembayaran"
+                      className="max-h-56 w-auto object-contain"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {proofError && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-700 font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{proofError}</span>
+                </div>
+              )}
+            </div>
 
             {/* Payment Action Button */}
             <div className="pt-2">
@@ -497,10 +629,10 @@ export const PaymentPage: React.FC = () => {
                 Menunggu Verifikasi & ACC Owner
               </span>
               <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#19201E]">
-                Transfer Berhasil Dikirim!
+                Bukti Pembayaran Berhasil Dikirim!
               </h3>
               <p className="text-xs text-neutral-600 leading-relaxed">
-                Pembayaran Anda sebesar <strong className="text-neutral-900">{formatIDR(booking.totalPrice)}</strong> untuk unit <strong className="text-neutral-900">{booking.unitName}</strong> telah masuk ke antrean verifikasi Owner.
+                Bukti pembayaran Anda via <strong>{paymentMethod}</strong> sebesar <strong className="text-neutral-900">{formatIDR(booking.totalPrice)}</strong> untuk unit <strong className="text-neutral-900">{booking.unitName}</strong> telah masuk ke antrean verifikasi Owner.
               </p>
             </div>
 

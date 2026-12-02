@@ -24,6 +24,9 @@ import {
   Sparkles,
   CheckCircle2,
   AlertCircle,
+  Trash2,
+  Fingerprint,
+  CreditCard,
 } from 'lucide-react';
 
 interface ServerGuestAccount {
@@ -38,6 +41,7 @@ interface ServerGuestAccount {
   passwordUpdatedAt?: string;
   notes?: string;
   hasPassword?: boolean;
+  authProvider?: string;
 }
 
 interface MergedGuestRecord {
@@ -49,10 +53,12 @@ interface MergedGuestRecord {
   role: 'GUEST';
   avatar?: string;
   createdAt?: string;
+  updatedAt?: string;
   passwordUpdatedAt?: string;
   notes?: string;
   isRegisteredAccount: boolean;
   hasPassword: boolean;
+  authProvider?: string;
   bookingCount: number;
   totalSpent: number;
   lastBooking?: string;
@@ -83,11 +89,12 @@ function generateSecureTempPassword(): string {
 
 export const OwnerGuests: React.FC = () => {
   const { token } = useAuth();
-  const { bookings } = useVilla();
+  const { bookings, payments, removeGuestOperationalData } = useVilla();
 
   const [serverGuests, setServerGuests] = useState<ServerGuestAccount[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [accountFilter, setAccountFilter] = useState<'all' | 'registered' | 'booking_only'>('all');
@@ -113,6 +120,11 @@ export const OwnerGuests: React.FC = () => {
   const [resetError, setResetError] = useState<string | null>(null);
   const [issuedTempPassword, setIssuedTempPassword] = useState<string | null>(null);
 
+  // Delete Guest Confirmation Modal State
+  const [guestPendingDelete, setGuestPendingDelete] = useState<MergedGuestRecord | null>(null);
+  const [isDeletingGuest, setIsDeletingGuest] = useState(false);
+  const [deleteGuestError, setDeleteGuestError] = useState<string | null>(null);
+
   const loadLocalGuestsFallback = useCallback((): ServerGuestAccount[] => {
     return getStoredAccounts()
       .filter((a) => a.user.role === 'GUEST')
@@ -126,6 +138,7 @@ export const OwnerGuests: React.FC = () => {
         createdAt: a.user.createdAt,
         notes: a.user.notes,
         hasPassword: Boolean(a.password),
+        authProvider: a.password ? 'Email & Kata Sandi (Lokal)' : 'Google Sign-In / OAuth',
       }));
   }, []);
 
@@ -180,10 +193,14 @@ export const OwnerGuests: React.FC = () => {
         role: 'GUEST',
         avatar: acc.avatar,
         createdAt: acc.createdAt,
+        updatedAt: acc.updatedAt,
         passwordUpdatedAt: acc.passwordUpdatedAt,
         notes: acc.notes,
         isRegisteredAccount: true,
         hasPassword: Boolean(acc.hasPassword),
+        authProvider:
+          acc.authProvider ||
+          (acc.hasPassword ? 'Email & Kata Sandi (scrypt)' : 'Google Sign-In / OAuth'),
         bookingCount: 0,
         totalSpent: 0,
         bookings: [],
@@ -213,6 +230,7 @@ export const OwnerGuests: React.FC = () => {
           role: 'GUEST',
           isRegisteredAccount: false,
           hasPassword: false,
+          authProvider: 'Tamu Non-Akun (Via Booking)',
           bookingCount: 0,
           totalSpent: 0,
           lastBooking: b.checkIn,
@@ -490,6 +508,82 @@ export const OwnerGuests: React.FC = () => {
     }
   };
 
+  const handleConfirmDeleteGuest = async () => {
+    if (!guestPendingDelete) return;
+    const target = guestPendingDelete;
+    setIsDeletingGuest(true);
+    setDeleteGuestError(null);
+
+    const finalizeLocalDelete = () => {
+      const accounts = getStoredAccounts();
+      const filteredAccounts = accounts.filter(
+        (a) =>
+          !(
+            a.user.role === 'GUEST' &&
+            (a.user.id === target.id ||
+              a.user.email.trim().toLowerCase() === target.email.trim().toLowerCase())
+          )
+      );
+      if (filteredAccounts.length !== accounts.length) {
+        saveStoredAccounts(filteredAccounts);
+      }
+
+      removeGuestOperationalData(target.id, target.email);
+      setServerGuests((prev) =>
+        prev.filter(
+          (u) =>
+            u.id !== target.id &&
+            u.email.trim().toLowerCase() !== target.email.trim().toLowerCase()
+        )
+      );
+
+      if (selectedGuestKey === target.key) {
+        setSelectedGuestKey(null);
+      }
+      setGuestPendingDelete(null);
+      setActionNotice(
+        `Data tamu "${target.name}" (${target.email}) beserta riwayat terkait berhasil dihapus dari sistem.`
+      );
+      setTimeout(() => setActionNotice(null), 5000);
+    };
+
+    try {
+      if (!token) {
+        finalizeLocalDelete();
+        return;
+      }
+
+      const res = await fetch(
+        `/api/owner/guests/${encodeURIComponent(target.id)}?email=${encodeURIComponent(target.email)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+        }
+      );
+
+      const contentType = res.headers.get('content-type') || '';
+      if (res.status === 404 || !contentType.includes('application/json')) {
+        // Static preview or already removed on server
+        finalizeLocalDelete();
+        return;
+      }
+
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setDeleteGuestError(json.error || 'Gagal menghapus data tamu dari server.');
+      } else {
+        finalizeLocalDelete();
+      }
+    } catch {
+      finalizeLocalDelete();
+    } finally {
+      setIsDeletingGuest(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -499,7 +593,7 @@ export const OwnerGuests: React.FC = () => {
             Data Tamu & Akses Kredensial Akun
           </h1>
           <p className="text-xs text-neutral-500 mt-1">
-            Kelola informasi identitas penyewa villa (nama, email/Gmail, nomor HP, status akun, pemulihan password, dan riwayat reservasi).
+            Kelola informasi identitas penyewa villa (nama, email/Gmail, nomor HP, status akun, pemulihan password, penghapusan data tamu, dan riwayat reservasi).
           </p>
         </div>
 
@@ -513,6 +607,13 @@ export const OwnerGuests: React.FC = () => {
           <span>Muat Ulang Data Akun</span>
         </button>
       </div>
+
+      {actionNotice && (
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs font-medium flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{actionNotice}</span>
+        </div>
+      )}
 
       {fetchError && (
         <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl text-xs flex items-center gap-2">
@@ -699,14 +800,28 @@ export const OwnerGuests: React.FC = () => {
                     </td>
 
                     <td className="py-4 px-6 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openGuestDetail(g)}
-                        className="px-3 py-1.5 bg-[#19201E] hover:bg-[#B8935A] text-white rounded-xl text-[11px] font-semibold transition-colors inline-flex items-center gap-1.5 shadow-xs"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        <span>Lihat Kredensial</span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openGuestDetail(g)}
+                          className="px-3 py-1.5 bg-[#19201E] hover:bg-[#B8935A] text-white rounded-xl text-[11px] font-semibold transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>Lihat Kredensial</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteGuestError(null);
+                            setGuestPendingDelete(g);
+                          }}
+                          className="p-1.5 border border-rose-200 text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
+                          title={`Hapus data ${g.name}`}
+                          aria-label={`Hapus data ${g.name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -921,6 +1036,61 @@ export const OwnerGuests: React.FC = () => {
                       </p>
                     </div>
 
+                    <div className="p-3 bg-white rounded-xl border border-[#EAE8E2] flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] uppercase tracking-wider text-neutral-400">
+                          UID / ID Kredensial Akun
+                        </p>
+                        <p className="font-mono text-[11px] font-semibold text-neutral-900 mt-0.5 truncate">
+                          {selectedGuest.id}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(selectedGuest.id, 'modal-uid')}
+                        className="p-1.5 bg-[#FAF8F5] hover:bg-[#EAE8E2] rounded-lg text-neutral-600 shrink-0"
+                        title="Salin UID"
+                      >
+                        {copiedKey === 'modal-uid' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="p-3 bg-white rounded-xl border border-[#EAE8E2]">
+                      <p className="text-[10px] uppercase tracking-wider text-neutral-400">
+                        Metode Login & Autentikasi
+                      </p>
+                      <p className="font-semibold text-neutral-900 mt-0.5 flex items-center gap-1.5">
+                        <Fingerprint className="w-3.5 h-3.5 text-[#B8935A] shrink-0" />
+                        <span>{selectedGuest.authProvider || 'Terdaftar'}</span>
+                      </p>
+                    </div>
+
+                    <div className="p-3 bg-white rounded-xl border border-[#EAE8E2]">
+                      <p className="text-[10px] uppercase tracking-wider text-neutral-400">
+                        Pembaruan Profil Terakhir
+                      </p>
+                      <p className="font-semibold text-neutral-900 mt-0.5">
+                        {selectedGuest.updatedAt
+                          ? formatDateTime(selectedGuest.updatedAt)
+                          : selectedGuest.createdAt
+                          ? formatDateTime(selectedGuest.createdAt)
+                          : '-'}
+                      </p>
+                    </div>
+
+                    <div className="p-3 bg-white rounded-xl border border-[#EAE8E2]">
+                      <p className="text-[10px] uppercase tracking-wider text-neutral-400">
+                        Status Foto Profil
+                      </p>
+                      <p className="font-semibold text-neutral-900 mt-0.5">
+                        {selectedGuest.avatar ? 'Foto Profil Terpasang' : 'Belum Mengunggah Foto'}
+                      </p>
+                    </div>
+
                     {selectedGuest.notes && (
                       <div className="sm:col-span-2 p-3 bg-white rounded-xl border border-[#EAE8E2]">
                         <p className="text-[10px] uppercase tracking-wider text-neutral-400">Catatan CRM Owner</p>
@@ -1129,6 +1299,140 @@ export const OwnerGuests: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              {/* Section 4: Riwayat Transaksi Pembayaran Tamu */}
+              {(() => {
+                const guestBookingIds = new Set(selectedGuest.bookings.map((b) => b.id));
+                const guestPayments = payments.filter(
+                  (p) => p.guestId === selectedGuest.id || guestBookingIds.has(p.bookingId)
+                );
+                return (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-[#B8935A]" />
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#19201E]">
+                        Riwayat Pembayaran ({guestPayments.length})
+                      </h3>
+                    </div>
+
+                    {guestPayments.length === 0 ? (
+                      <p className="text-xs text-neutral-400 bg-[#FAF9F6] p-3.5 rounded-2xl border border-dashed border-neutral-200 text-center">
+                        Belum ada catatan transaksi pembayaran dari tamu ini.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {guestPayments.map((p) => (
+                          <div
+                            key={p.id}
+                            className="p-3 bg-[#FAF9F6] rounded-xl border border-[#EAE8E2] flex items-center justify-between gap-3 text-xs"
+                          >
+                            <div>
+                              <p className="font-mono font-semibold text-neutral-900">
+                                {p.id} · <span className="font-sans font-normal text-neutral-600">{p.method}</span>
+                              </p>
+                              <p className="text-[11px] text-neutral-500">
+                                Book: {p.bookingId} · {p.provider || '-'} · {p.proofUrl ? 'Ada Bukti Foto' : 'Tanpa Bukti'}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-mono font-bold text-neutral-900 tabular-nums">
+                                {formatIDR(p.amount)}
+                              </p>
+                              <span
+                                className={`inline-block text-[10px] px-2 py-0.5 rounded font-semibold ${
+                                  p.status === 'Paid'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : p.status === 'Rejected'
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : 'bg-amber-50 text-amber-700'
+                                }`}
+                              >
+                                {p.status}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Section 5: Hapus Data Tamu */}
+              <div className="p-4 bg-rose-50/70 rounded-2xl border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-xs font-bold text-rose-900">
+                    Hapus Data Tamu dari Website
+                  </h4>
+                  <p className="text-[11px] text-rose-700 mt-0.5">
+                    Menghapus akun kredensial guest (jika terdaftar) serta seluruh data pemesanan dan pembayaran milik tamu ini.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteGuestError(null);
+                    setGuestPendingDelete(selectedGuest);
+                  }}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl transition-colors inline-flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus Tamu Ini</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal for Deleting Guest */}
+      {guestPendingDelete && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-[#EAE8E2] space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5 text-rose-600" />
+              </div>
+              <div>
+                <h3 className="font-serif text-lg font-semibold text-[#19201E]">
+                  Konfirmasi Hapus Data Tamu
+                </h3>
+                <p className="text-xs text-neutral-600 mt-1 leading-relaxed">
+                  Anda yakin ingin menghapus data tamu <strong>{guestPendingDelete.name}</strong> ({guestPendingDelete.email}) secara permanen?
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-[#FAF8F5] rounded-2xl border border-[#EBE3D5] text-[11px] text-neutral-600 space-y-1">
+              <p>• ID / UID: <span className="font-mono font-semibold text-neutral-900">{guestPendingDelete.id}</span></p>
+              <p>• Status: <strong>{guestPendingDelete.isRegisteredAccount ? 'Akun Guest Terdaftar' : 'Data Tamu via Booking'}</strong></p>
+              <p>• Dampak: {guestPendingDelete.bookingCount} riwayat reservasi dan transaksi pembayaran terkait akan ikut terhapus.</p>
+            </div>
+
+            {deleteGuestError && (
+              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl">
+                {deleteGuestError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingGuest}
+                onClick={() => setGuestPendingDelete(null)}
+                className="px-4 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-100 rounded-xl transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingGuest}
+                onClick={handleConfirmDeleteGuest}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl transition-colors disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeletingGuest ? 'Menghapus...' : 'Ya, Hapus Permanen'}</span>
+              </button>
             </div>
           </div>
         </div>

@@ -98,7 +98,7 @@ export const OwnerPayments: React.FC = () => {
             Verifikasi & Manajemen Pembayaran
           </h1>
           <p className="text-xs text-neutral-500 mt-1">
-            Pantau arus transaksi QRIS, transfer bank, dan verifikasi bukti bayar manual tamu.
+            Pantau arus transaksi QRIS, Virtual Account, Transfer Bank, dan E-Wallet serta verifikasi foto bukti bayar tamu.
           </p>
         </div>
       </div>
@@ -224,10 +224,14 @@ export const OwnerPayments: React.FC = () => {
                             setRejectError('');
                             setProofImageError(false);
                           }}
-                          className="px-2.5 py-1 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors"
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                            p.proofUrl
+                              ? 'bg-[#FAF8F5] hover:bg-[#EAE0CD] text-[#544324] border border-[#E8DFC8]'
+                              : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700'
+                          }`}
                         >
                           <Eye className="w-3.5 h-3.5 text-[#B8935A]" />
-                          <span>Lihat Bukti</span>
+                          <span>{p.proofUrl ? 'Lihat Bukti Foto' : 'Detail Bayar'}</span>
                         </button>
                       )}
 
@@ -294,7 +298,7 @@ export const OwnerPayments: React.FC = () => {
                   <div className="rounded-2xl overflow-hidden border border-neutral-200 bg-neutral-100 max-h-80 flex items-center justify-center">
                     <img
                       src={activePayment.proofUrl}
-                      alt="Bukti Transfer"
+                      alt="Bukti Pembayaran"
                       onError={() => setProofImageError(true)}
                       className="max-h-80 w-auto object-contain"
                     />
@@ -341,7 +345,7 @@ export const OwnerPayments: React.FC = () => {
               ) : showRejectInput ? (
                 <div className="space-y-3 pt-2 border-t border-neutral-100">
                   <label className="block text-xs font-semibold text-neutral-700">
-                    Alasan Penolakan Bukti Transfer:
+                    Alasan Penolakan Bukti Pembayaran:
                   </label>
                   <input
                     type="text"

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { eq, desc, sql } from 'drizzle-orm';
+import { and, eq, desc, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { users } from './schema.ts';
 
@@ -47,6 +47,7 @@ export function sanitizeUser(u: DbUser) {
         : String(u.passwordUpdatedAt)
       : undefined,
     hasPassword: Boolean(u.passwordHash),
+    authProvider: u.passwordHash ? 'Email & Kata Sandi (scrypt)' : 'Google Sign-In / OAuth',
   };
 }
 
@@ -266,6 +267,19 @@ export async function updateUserPasswordByUid(uid: string, passwordHash: string)
     return updated || null;
   } catch (error) {
     console.error('Database updateUserPasswordByUid failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function deleteGuestUserByUid(uid: string): Promise<DbUser | null> {
+  try {
+    const [deleted] = await db
+      .delete(users)
+      .where(and(eq(users.uid, uid), eq(users.role, 'GUEST')))
+      .returning();
+    return deleted || null;
+  } catch (error) {
+    console.error('Database deleteGuestUserByUid failed:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }

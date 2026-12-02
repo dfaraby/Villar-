@@ -1,4 +1,4 @@
-import { asc, desc, eq, or, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   auditLogs,
@@ -1054,6 +1054,7 @@ export async function cancelBookingRecord(
 export async function submitPaymentRecord(input: {
   bookingId: string;
   method: 'QRIS' | 'Bank Transfer' | 'Virtual Account' | 'E-Wallet';
+  provider?: string;
   proofUrl?: string;
 }): Promise<{ booking: Booking; payment: Payment } | null> {
   await ensureSeedVillaData();
@@ -1066,7 +1067,9 @@ export async function submitPaymentRecord(input: {
 
   const now = new Date();
   const provider =
-    input.method === 'QRIS'
+    typeof input.provider === 'string' && input.provider.trim()
+      ? input.provider.trim()
+      : input.method === 'QRIS'
       ? 'Villaré QRIS Merchant #98721'
       : input.method === 'Bank Transfer'
       ? 'BCA Manual Transfer'
@@ -1359,4 +1362,108 @@ export async function syncUserProfileToOperationalTables(opts: {
   } catch (err) {
     console.error('Failed syncing user profile to operational tables:', err);
   }
+}
+
+export async function deleteGuestOperationalData(opts: {
+  guestId?: string;
+  email?: string;
+  actorName?: string;
+}): Promise<{
+  deletedBookings: number;
+  deletedPayments: number;
+  deletedReviews: number;
+}> {
+  await ensureSeedVillaData();
+  const cleanGuestId =
+    typeof opts.guestId === 'string' && opts.guestId.trim() && !opts.guestId.startsWith('booking-guest-')
+      ? opts.guestId.trim()
+      : '';
+  const cleanEmail = typeof opts.email === 'string' ? opts.email.trim().toLowerCase() : '';
+
+  const bookingConditions = [];
+  if (cleanGuestId) bookingConditions.push(eq(bookings.guestId, cleanGuestId));
+  if (cleanEmail) bookingConditions.push(sql`lower(${bookings.guestEmail}) = ${cleanEmail}`);
+
+  const matchedBookings =
+    bookingConditions.length > 0
+      ? await db
+          .select({ id: bookings.id })
+          .from(bookings)
+          .where(bookingConditions.length === 1 ? bookingConditions[0] : or(...bookingConditions))
+      : [];
+
+  const matchedBookingIds = matchedBookings.map((b) => b.id);
+
+  // Find affected properties from reviews before deletion
+  const reviewConditions = [];
+  if (cleanGuestId) reviewConditions.push(eq(reviews.guestId, cleanGuestId));
+  if (matchedBookingIds.length > 0) reviewConditions.push(inArray(reviews.bookingId, matchedBookingIds));
+
+  const matchedReviews =
+    reviewConditions.length > 0
+      ? await db
+          .select({ id: reviews.id, propertyId: reviews.propertyId })
+          .from(reviews)
+          .where(reviewConditions.length === 1 ? reviewConditions[0] : or(...reviewConditions))
+      : [];
+
+  const affectedPropertyIds = Array.from(new Set(matchedReviews.map((r) => r.propertyId)));
+
+  let deletedPayments = 0;
+  const paymentConditions = [];
+  if (cleanGuestId) paymentConditions.push(eq(payments.guestId, cleanGuestId));
+  if (matchedBookingIds.length > 0) paymentConditions.push(inArray(payments.bookingId, matchedBookingIds));
+
+  if (paymentConditions.length > 0) {
+    const delPay = await db
+      .delete(payments)
+      .where(paymentConditions.length === 1 ? paymentConditions[0] : or(...paymentConditions))
+      .returning({ id: payments.id });
+    deletedPayments = delPay.length;
+  }
+
+  let deletedReviews = 0;
+  if (reviewConditions.length > 0) {
+    const delRev = await db
+      .delete(reviews)
+      .where(reviewConditions.length === 1 ? reviewConditions[0] : or(...reviewConditions))
+      .returning({ id: reviews.id });
+    deletedReviews = delRev.length;
+  }
+
+  let deletedBookings = 0;
+  if (bookingConditions.length > 0) {
+    const delBook = await db
+      .delete(bookings)
+      .where(bookingConditions.length === 1 ? bookingConditions[0] : or(...bookingConditions))
+      .returning({ id: bookings.id });
+    deletedBookings = delBook.length;
+  }
+
+  const now = new Date();
+  for (const propId of affectedPropertyIds) {
+    const remaining = await db
+      .select({ rating: reviews.rating })
+      .from(reviews)
+      .where(eq(reviews.propertyId, propId));
+    const totalScore = remaining.reduce((sum, r) => sum + r.rating, 0);
+    const avg = remaining.length > 0 ? parseFloat((totalScore / remaining.length).toFixed(2)) : 5.0;
+    await db
+      .update(properties)
+      .set({ rating: avg, reviewCount: remaining.length, updatedAt: now })
+      .where(eq(properties.id, propId));
+  }
+
+  if (deletedBookings > 0 || deletedPayments > 0 || deletedReviews > 0) {
+    await writeAuditAndNotif({
+      audit: {
+        action: 'OWNER_DELETED_GUEST_DATA',
+        entity: cleanEmail || cleanGuestId || 'Guest',
+        user: opts.actorName || 'Owner',
+        details: `Menghapus data tamu (${deletedBookings} reservasi, ${deletedPayments} pembayaran, ${deletedReviews} ulasan)`,
+      },
+    });
+  }
+
+  return { deletedBookings, deletedPayments, deletedReviews };
 }

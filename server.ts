@@ -8,6 +8,7 @@ import { adminAuth } from './src/lib/firebase-admin.ts';
 import { requireAuth, requireOwner, AuthRequest } from './src/middleware/auth.ts';
 import {
   createPasswordUser,
+  deleteGuestUserByUid,
   findUserByEmail,
   findUserByUid,
   getOrCreateUser,
@@ -33,6 +34,7 @@ import {
   createPropertyRecord,
   createReviewRecord,
   createUnitRecord,
+  deleteGuestOperationalData,
   deletePropertyRecord,
   deleteUnitRecord,
   findBookingById,
@@ -735,6 +737,74 @@ async function createApp() {
     }
   });
 
+  /**
+   * DELETE /api/owner/guests/:id
+   * Deletes a registered GUEST account (and/or booking-only guest operational records).
+   */
+  app.delete('/api/owner/guests/:id', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
+    const ownerUser = req.user!;
+    const { id } = req.params;
+    const rawEmail =
+      typeof req.query.email === 'string'
+        ? req.query.email
+        : typeof req.body?.email === 'string'
+        ? req.body.email
+        : '';
+    const cleanEmail = rawEmail.trim().toLowerCase();
+
+    try {
+      let targetUser = await findUserByUid(id);
+      if (!targetUser && cleanEmail) {
+        targetUser = await findUserByEmail(cleanEmail);
+      }
+
+      if (targetUser && targetUser.role !== 'GUEST') {
+        return res.status(403).json({
+          success: false,
+          error: '403 Forbidden: Hanya akun dengan peran GUEST yang dapat dihapus melalui menu tamu.',
+        });
+      }
+
+      let deletedUser = false;
+      if (targetUser) {
+        const removed = await deleteGuestUserByUid(targetUser.uid);
+        deletedUser = Boolean(removed);
+      }
+
+      const deletedOps = await deleteGuestOperationalData({
+        guestId: targetUser?.uid || id,
+        email: targetUser?.email || cleanEmail || undefined,
+        actorName: ownerUser.name,
+      });
+
+      const totalOpsDeleted =
+        deletedOps.deletedBookings + deletedOps.deletedPayments + deletedOps.deletedReviews;
+
+      if (!deletedUser && totalOpsDeleted === 0) {
+        return res.status(404).json({
+          success: false,
+          error: 'Data tamu tidak ditemukan di database.',
+        });
+      }
+
+      await addAuditLog(
+        'OWNER_DELETED_GUEST',
+        `Guest #${targetUser?.uid || id}`,
+        ownerUser.name,
+        `Menghapus data tamu ${targetUser?.name || cleanEmail || id} (akun: ${deletedUser ? 'ya' : 'tidak'}, ${deletedOps.deletedBookings} reservasi)`
+      ).catch((err) => console.error('Audit log error:', err));
+
+      return res.json({
+        success: true,
+        deletedUser,
+        ...deletedOps,
+      });
+    } catch (error) {
+      console.error('Delete guest error:', error);
+      return res.status(500).json({ success: false, error: 'Gagal menghapus data tamu.' });
+    }
+  });
+
   // =========================================================================
   // AUTHENTICATED USER PROFILE & PASSWORD ENDPOINTS
   // =========================================================================
@@ -1062,7 +1132,29 @@ async function createApp() {
   // Payments
   app.post('/api/payments', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
-      const { bookingId, method, proofUrl } = req.body || {};
+      const { bookingId, method, provider, proofUrl } = req.body || {};
+      const validMethods = ['QRIS', 'Bank Transfer', 'Virtual Account', 'E-Wallet'] as const;
+      if (!validMethods.includes(method)) {
+        return res.status(400).json({ success: false, error: 'Metode pembayaran tidak valid.' });
+      }
+
+      let validatedProofUrl: string | undefined = undefined;
+      if (typeof proofUrl === 'string' && proofUrl.trim()) {
+        const cleanProof = proofUrl.trim();
+        if (
+          /^https?:\/\//i.test(cleanProof) ||
+          cleanProof.startsWith('/images/') ||
+          /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(cleanProof)
+        ) {
+          validatedProofUrl = cleanProof;
+        } else {
+          return res.status(400).json({
+            success: false,
+            error: 'Format foto bukti pembayaran tidak valid (gunakan JPG, PNG, atau WEBP).',
+          });
+        }
+      }
+
       const existing = await findBookingById(String(bookingId || ''));
       if (!existing) return res.status(404).json({ success: false, error: 'Booking tidak ditemukan.' });
 
@@ -1078,7 +1170,8 @@ async function createApp() {
       const result = await submitPaymentRecord({
         bookingId: existing.id,
         method,
-        proofUrl,
+        provider: typeof provider === 'string' ? provider.slice(0, 80) : undefined,
+        proofUrl: validatedProofUrl,
       });
       if (!result) return res.status(404).json({ success: false, error: 'Booking tidak ditemukan.' });
       return res.json({ success: true, ...result });

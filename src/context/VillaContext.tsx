@@ -67,10 +67,12 @@ interface VillaContextType {
   processPayment: (
     bookingId: string,
     method: 'QRIS' | 'Bank Transfer' | 'Virtual Account' | 'E-Wallet',
-    proofUrl?: string
+    proofUrl?: string,
+    providerLabel?: string
   ) => Promise<{ success: boolean; payment: Payment }>;
   verifyPayment: (paymentId: string, actorName?: string) => Promise<MutationResult>;
   rejectPayment: (paymentId: string, reason?: string) => Promise<MutationResult>;
+  removeGuestOperationalData: (guestId: string, email: string) => void;
   // Availability & Concurrency control (Prevent double booking)
   checkAvailability: (
     unitId: string,
@@ -1162,12 +1164,22 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const processPayment = async (
     bookingId: string,
     method: 'QRIS' | 'Bank Transfer' | 'Virtual Account' | 'E-Wallet',
-    proofUrl?: string
+    proofUrl?: string,
+    providerLabel?: string
   ): Promise<{ success: boolean; payment: Payment }> => {
     const booking = bookings.find((b) => b.id === bookingId);
     if (!booking) {
       throw new Error('Booking tidak ditemukan.');
     }
+
+    const resolvedProvider =
+      typeof providerLabel === 'string' && providerLabel.trim()
+        ? providerLabel.trim()
+        : method === 'QRIS'
+        ? 'Villaré QRIS Merchant #98721'
+        : method === 'Bank Transfer'
+        ? 'BCA Manual Transfer'
+        : method;
 
     const status: PaymentStatus = 'Waiting Verification';
     const paymentId = `pay-${Date.now()}`;
@@ -1178,7 +1190,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       guestName: booking.guestName,
       amount: booking.totalPrice,
       method,
-      provider: method === 'QRIS' ? 'Villaré QRIS Merchant #98721' : method === 'Bank Transfer' ? 'BCA Manual Transfer' : method,
+      provider: resolvedProvider,
       status,
       proofUrl,
       transactionTime: new Date().toISOString(),
@@ -1193,7 +1205,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ...updated[existingIdx],
           amount: booking.totalPrice,
           method,
-          provider: method === 'QRIS' ? 'Villaré QRIS Merchant #98721' : method === 'Bank Transfer' ? 'BCA Manual Transfer' : method,
+          provider: resolvedProvider,
           status,
           proofUrl: proofUrl || updated[existingIdx].proofUrl,
           transactionTime: new Date().toISOString(),
@@ -1224,6 +1236,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const result = await apiMutate('/api/payments', 'POST', {
       bookingId,
       method,
+      provider: resolvedProvider,
       proofUrl,
     });
     if (result.ok && result.data?.payment) {
@@ -1244,6 +1257,62 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     return { success: true, payment };
+  };
+
+  const removeGuestOperationalData = (guestId: string, email: string) => {
+    const cleanId = guestId && !guestId.startsWith('booking-guest-') ? guestId.trim() : '';
+    const cleanEmail = email.trim().toLowerCase();
+
+    const removedBookingIds = new Set(
+      bookings
+        .filter(
+          (b) =>
+            (cleanId && b.guestId === cleanId) ||
+            (cleanEmail && b.guestEmail.trim().toLowerCase() === cleanEmail)
+        )
+        .map((b) => b.id)
+    );
+
+    setBookings((prev) =>
+      prev.filter(
+        (b) =>
+          !(
+            (cleanId && b.guestId === cleanId) ||
+            (cleanEmail && b.guestEmail.trim().toLowerCase() === cleanEmail)
+          )
+      )
+    );
+
+    setPayments((prev) =>
+      prev.filter(
+        (p) => !((cleanId && p.guestId === cleanId) || removedBookingIds.has(p.bookingId))
+      )
+    );
+
+    const nextReviews = reviews.filter(
+      (r) => !((cleanId && r.guestId === cleanId) || (r.bookingId && removedBookingIds.has(r.bookingId)))
+    );
+    setReviews(nextReviews);
+
+    setProperties((prev) =>
+      prev.map((prop) => {
+        const propRevs = nextReviews.filter((r) => r.propertyId === prop.id);
+        const totalScore = propRevs.reduce((sum, r) => sum + r.rating, 0);
+        const avg = propRevs.length > 0 ? parseFloat((totalScore / propRevs.length).toFixed(2)) : 5.0;
+        return {
+          ...prop,
+          rating: avg,
+          reviewCount: propRevs.length,
+        };
+      })
+    );
+
+    addAuditLog(
+      'OWNER_DELETED_GUEST',
+      cleanEmail || cleanId || 'Guest',
+      'Owner',
+      `Menghapus data tamu ${cleanEmail || cleanId} beserta riwayat pemesanan (${removedBookingIds.size})`
+    );
   };
 
   const verifyPayment = async (paymentId: string, actorName = 'Owner'): Promise<MutationResult> => {
@@ -1538,6 +1607,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         processPayment,
         verifyPayment,
         rejectPayment,
+        removeGuestOperationalData,
         checkAvailability,
         getUnitBookedDates,
         exportToExcel,
