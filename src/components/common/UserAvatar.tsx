@@ -29,7 +29,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     setImgFailed(false);
   }, [avatar]);
 
-  const initial = (name || 'U').trim().charAt(0).toUpperCase() || 'U';
+  const initial = String(name || 'U').trim().charAt(0).toUpperCase() || 'U';
   const sizeCls = SIZE_CLASSES[size];
 
   if (avatar && !imgFailed) {

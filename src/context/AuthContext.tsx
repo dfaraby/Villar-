@@ -78,7 +78,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.id && parsed.role) {
-          return parsed;
+          return {
+            ...parsed,
+            name: typeof parsed.name === 'string' && parsed.name.trim()
+              ? parsed.name
+              : (typeof parsed.email === 'string' ? parsed.email.split('@')[0] : 'Tamu Villaré'),
+          };
         }
       } catch {
         localStorage.removeItem('villare_user');
@@ -308,6 +313,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('villare_auth_token');
     localStorage.removeItem('villare_temp_cache');
     setIsFirebaseSession(false);
+    signOut(auth).catch(() => {});
 
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password.trim();
@@ -391,6 +397,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('villare_auth_token');
     localStorage.removeItem('villare_temp_cache');
     setIsFirebaseSession(false);
+    signOut(auth).catch(() => {});
 
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();

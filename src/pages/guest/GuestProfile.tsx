@@ -211,7 +211,7 @@ export const GuestProfile: React.FC = () => {
                 />
               ) : (
                 <div className="w-24 h-24 rounded-full bg-[#FAF8F5] text-[#B8935A] border-2 border-[#EAE0CD] flex items-center justify-center font-bold font-serif text-3xl shadow-sm">
-                  {name.charAt(0).toUpperCase() || 'G'}
+                  {String(name || user?.name || 'G').trim().charAt(0).toUpperCase() || 'G'}
                 </div>
               )}
 

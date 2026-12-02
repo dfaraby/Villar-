@@ -43,7 +43,13 @@ export const GuestBookings: React.FC = () => {
     }
   };
 
-  const myBookings = bookings.filter((b) => b.guestEmail === user?.email);
+  const safeBookings = Array.isArray(bookings) ? bookings : [];
+  const cleanUserEmail = (user?.email || '').trim().toLowerCase();
+  const myBookings = safeBookings.filter(
+    (b) =>
+      (Boolean(user?.id) && b.guestId === user?.id) ||
+      (Boolean(cleanUserEmail) && (b.guestEmail || '').trim().toLowerCase() === cleanUserEmail)
+  );
 
   const filtered = myBookings.filter((b) => {
     if (activeTab === 'upcoming') return b.bookingStatus === 'Confirmed' || b.bookingStatus === 'Pending';

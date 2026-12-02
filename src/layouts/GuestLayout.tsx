@@ -11,7 +11,11 @@ export const GuestLayout: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = Array.isArray(notifications)
+    ? notifications.filter((n) => !n.read).length
+    : 0;
+  const firstName =
+    (typeof user?.name === 'string' && user.name.trim() ? user.name.trim() : 'Tamu').split(' ')[0];
 
   const links = [
     { name: 'Dashboard', path: '/guest/dashboard', icon: Home },
@@ -53,7 +57,7 @@ export const GuestLayout: React.FC = () => {
                   }`}
                 >
                   <span>{item.name}</span>
-                  {item.badge && item.badge > 0 ? (
+                  {item.badge !== undefined && item.badge > 0 ? (
                     <span className="px-1.5 py-0.2 text-[9px] font-bold rounded-full bg-[#B8935A] text-white">
                       {item.badge}
                     </span>
@@ -72,7 +76,7 @@ export const GuestLayout: React.FC = () => {
                 borderClassName="border border-[#DDD7CC]"
               />
               <span className="text-xs font-semibold text-neutral-800 hidden sm:inline group-hover:text-[#B8935A] transition-colors">
-                Halo, {user?.name.split(' ')[0]}
+                Halo, {firstName}
               </span>
             </Link>
 
@@ -97,7 +101,7 @@ export const GuestLayout: React.FC = () => {
               }`}
             >
               <span>{item.name}</span>
-              {item.badge && item.badge > 0 ? (
+              {item.badge !== undefined && item.badge > 0 ? (
                 <span className="px-1 text-[8px] font-bold rounded-full bg-[#B8935A] text-white">
                   {item.badge}
                 </span>

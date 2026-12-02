@@ -258,13 +258,29 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
 
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
-    const saved = localStorage.getItem('villare_audit_logs');
-    return saved ? JSON.parse(saved) : INITIAL_AUDIT_LOGS;
+    try {
+      const saved = localStorage.getItem('villare_audit_logs');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore corrupted audit logs
+    }
+    return INITIAL_AUDIT_LOGS;
   });
 
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => {
-    const saved = localStorage.getItem('villare_notifications');
-    return saved ? JSON.parse(saved) : INITIAL_NOTIFICATIONS;
+    try {
+      const saved = localStorage.getItem('villare_notifications');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore corrupted notifications
+    }
+    return INITIAL_NOTIFICATIONS;
   });
 
   const [reviews, setReviews] = useState<Review[]>(() => {
@@ -1351,9 +1367,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unitName: reviewData.unitName,
       guestId: reviewData.guestId,
       guestName: reviewData.guestName,
-      guestAvatar:
-        reviewData.guestAvatar ||
-        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
+      guestAvatar: reviewData.guestAvatar?.trim() ? reviewData.guestAvatar.trim() : undefined,
       rating: reviewData.rating,
       comment: reviewData.comment.trim(),
       bookingId: reviewData.bookingId,

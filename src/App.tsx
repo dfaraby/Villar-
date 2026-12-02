@@ -50,13 +50,65 @@ import { GuestBookings } from './pages/guest/GuestBookings';
 import { GuestPayments } from './pages/guest/GuestPayments';
 import { GuestProfile } from './pages/guest/GuestProfile';
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('Uncaught UI render error:', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#FBFBFA] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white rounded-3xl border border-[#EAE8E2] shadow-lg p-8 text-center space-y-4">
+            <h1 className="font-serif text-2xl font-semibold text-[#19201E]">
+              Terjadi Kendala Tampilan
+            </h1>
+            <p className="text-xs text-neutral-600 leading-relaxed">
+              Halaman mengalami gangguan sementara. Silakan muat ulang halaman atau kembali ke beranda.
+            </p>
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2.5 bg-[#19201E] hover:bg-[#B8935A] text-white text-xs font-semibold rounded-xl transition-colors"
+              >
+                Muat Ulang
+              </button>
+              <a
+                href="/"
+                className="px-4 py-2.5 border border-[#DDD7CC] hover:bg-[#FAF8F5] text-[#19201E] text-xs font-semibold rounded-xl transition-colors"
+              >
+                Ke Beranda
+              </a>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <VillaProvider>
         <BrowserRouter>
           <ScrollToTop />
-          <Routes>
+          <AppErrorBoundary>
+            <Routes>
             {/* Public Multi-Page Routes */}
             <Route element={<PublicLayout />}>
               <Route path="/" element={<HomePage />} />
@@ -132,7 +184,8 @@ export default function App() {
 
             {/* Fallback */}
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+            </Routes>
+          </AppErrorBoundary>
         </BrowserRouter>
       </VillaProvider>
     </AuthProvider>

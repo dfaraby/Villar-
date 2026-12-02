@@ -10,7 +10,23 @@ export const GuestPayments: React.FC = () => {
   const { payments, bookings } = useVilla();
 
   // Filter only current guest's payments
-  const myPayments = payments.filter((p) => p.guestId === user?.id || p.guestName === user?.name);
+  const safeBookings = Array.isArray(bookings) ? bookings : [];
+  const safePayments = Array.isArray(payments) ? payments : [];
+  const cleanUserEmail = (user?.email || '').trim().toLowerCase();
+  const myBookingIds = new Set(
+    safeBookings
+      .filter(
+        (b) =>
+          (Boolean(user?.id) && b.guestId === user?.id) ||
+          (Boolean(cleanUserEmail) && (b.guestEmail || '').trim().toLowerCase() === cleanUserEmail)
+      )
+      .map((b) => b.id)
+  );
+  const myPayments = safePayments.filter(
+    (p) =>
+      (Boolean(user?.id) && p.guestId === user?.id) ||
+      myBookingIds.has(p.bookingId)
+  );
 
   return (
     <div className="space-y-6">

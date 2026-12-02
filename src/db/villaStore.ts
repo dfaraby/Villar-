@@ -1257,9 +1257,7 @@ export async function createReviewRecord(input: {
       unitName: input.unitName || null,
       guestId: input.guestId,
       guestName: input.guestName,
-      guestAvatar:
-        input.guestAvatar ||
-        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
+      guestAvatar: input.guestAvatar?.trim() ? input.guestAvatar.trim() : null,
       rating: input.rating,
       comment: input.comment.trim(),
       stayDate: now.toISOString().split('T')[0],

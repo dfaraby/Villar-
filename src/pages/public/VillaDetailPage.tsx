@@ -557,13 +557,16 @@ export const VillaDetailPage: React.FC = () => {
                           {rev.guestAvatar ? (
                             <img
                               src={rev.guestAvatar}
-                              alt={rev.guestName}
+                              alt={rev.guestName || 'Tamu'}
                               referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).style.display = 'none';
+                              }}
                               className="w-11 h-11 rounded-full object-cover border border-[#EAE8E2] shrink-0"
                             />
                           ) : (
                             <div className="w-11 h-11 rounded-full bg-[#19201E] text-white flex items-center justify-center font-serif text-sm font-semibold shrink-0">
-                              {rev.guestName.charAt(0)}
+                              {(rev.guestName || 'T').trim().charAt(0).toUpperCase()}
                             </div>
                           )}
                           <div>
