@@ -458,8 +458,9 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
         const catType = catRes.headers.get('content-type') || '';
 
-        if (!catType.includes('application/json')) {
+        if (catRes.status === 404 || !catType.includes('application/json')) {
           setDbSyncStatus('offline');
+          setDbSyncError(null);
           return;
         }
 
@@ -497,10 +498,12 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         } else {
           const errJson = await catRes.json().catch(() => null);
-          setDbSyncStatus('error');
-          if (errJson?.error) {
-            setDbSyncError(toSafeErrorText(errJson.error, 'Gagal memuat data katalog dari server.'));
+          if (errJson?.error?.code === 'NOT_FOUND') {
+            setDbSyncStatus('offline');
+            setDbSyncError(null);
+            return;
           }
+          setDbSyncStatus('error');
         }
 
         if (token) {
@@ -645,15 +648,19 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
 
         const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) {
+        const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+        const isStaticNotFound =
+          !ct.includes('application/json') ||
+          (res.status === 404 && (!data || data?.error?.code === 'NOT_FOUND'));
+
+        if (isStaticNotFound) {
           const offlineMsg =
             'Server database (/api) tidak aktif di host ini (static hosting). Perubahan hanya tersimpan sementara di browser perangkat ini dan tidak tersinkron ke perangkat lain.';
           setDbSyncStatus('offline');
-          setDbSyncError(offlineMsg);
+          setDbSyncError(null);
           return { ok: false, offline: true, error: offlineMsg };
         }
 
-        const data = await res.json().catch(() => null);
         if (!res.ok || !data?.success) {
           const fallbackMsg =
             res.status === 413
