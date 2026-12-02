@@ -12,7 +12,7 @@ export const GuestLayout: React.FC = () => {
   const navigate = useNavigate();
 
   const unreadCount = Array.isArray(notifications)
-    ? notifications.filter((n) => !n.read).length
+    ? notifications.filter((n) => Boolean(n && typeof n === 'object' && !n.read)).length
     : 0;
   const firstName =
     (typeof user?.name === 'string' && user.name.trim() ? user.name.trim() : 'Tamu').split(' ')[0];
@@ -117,7 +117,7 @@ export const GuestLayout: React.FC = () => {
           <div className="mb-6 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start justify-between gap-3 shadow-xs">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <span>{dbSyncError}</span>
+              <span>{typeof dbSyncError === 'string' ? dbSyncError : 'Koneksi sinkronisasi terganggu.'}</span>
             </div>
             <button
               type="button"

@@ -71,23 +71,64 @@ const ensureSeededAccounts = (): StoredAccount[] => {
   return current;
 };
 
+const safeStorageSet = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode access errors
+  }
+};
+
+const safeStorageRemove = (key: string) => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage access errors
+  }
+};
+
+const sanitizeClientUser = (raw: unknown): User | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : '';
+  const roleRaw = typeof obj.role === 'string' ? obj.role.trim().toUpperCase() : '';
+  if (!id || (roleRaw !== 'OWNER' && roleRaw !== 'GUEST')) return null;
+
+  const email = typeof obj.email === 'string' ? obj.email.trim().toLowerCase() : '';
+  const fallbackName = email ? email.split('@')[0] : roleRaw === 'OWNER' ? 'Owner Villaré' : 'Tamu Villaré';
+  const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : fallbackName;
+  const phone = typeof obj.phone === 'string' ? obj.phone.trim() : '';
+  const avatar = typeof obj.avatar === 'string' && obj.avatar.trim() ? obj.avatar.trim() : undefined;
+
+  return {
+    id,
+    name,
+    email,
+    phone,
+    role: roleRaw as Role,
+    avatar,
+    createdAt: typeof obj.createdAt === 'string' && obj.createdAt.trim() ? obj.createdAt : new Date().toISOString(),
+    passwordUpdatedAt:
+      typeof obj.passwordUpdatedAt === 'string' && obj.passwordUpdatedAt.trim()
+        ? obj.passwordUpdatedAt
+        : undefined,
+  };
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
     const saved = localStorage.getItem('villare_user');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (parsed && parsed.id && parsed.role) {
-          return {
-            ...parsed,
-            name: typeof parsed.name === 'string' && parsed.name.trim()
-              ? parsed.name
-              : (typeof parsed.email === 'string' ? parsed.email.split('@')[0] : 'Tamu Villaré'),
-          };
-        }
+        const sanitized = sanitizeClientUser(parsed);
+        if (sanitized) return sanitized;
+        safeStorageRemove('villare_user');
+        safeStorageRemove('villare_auth_token');
+        return null;
       } catch {
-        localStorage.removeItem('villare_user');
-        localStorage.removeItem('villare_auth_token');
+        safeStorageRemove('villare_user');
+        safeStorageRemove('villare_auth_token');
         return null;
       }
     }
@@ -157,22 +198,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sync storage whenever user changes (never persist Firebase ID token in localStorage)
   useEffect(() => {
     if (user) {
-      localStorage.setItem('villare_user', JSON.stringify(user));
+      safeStorageSet('villare_user', JSON.stringify(user));
       if (!isFirebaseSession) {
         const generatedToken = `mock-jwt-token-${user.role.toLowerCase()}-${user.id}`;
         setToken(generatedToken);
-        localStorage.setItem('villare_auth_token', generatedToken);
-        localStorage.setItem('villare_auth_provider', 'password');
+        safeStorageSet('villare_auth_token', generatedToken);
+        safeStorageSet('villare_auth_provider', 'password');
       } else {
-        localStorage.setItem('villare_auth_provider', 'firebase');
-        localStorage.removeItem('villare_auth_token');
+        safeStorageSet('villare_auth_provider', 'firebase');
+        safeStorageRemove('villare_auth_token');
       }
     } else {
       hydratedTokenRef.current = null;
-      localStorage.removeItem('villare_user');
-      localStorage.removeItem('villare_auth_token');
-      localStorage.removeItem('villare_auth_provider');
-      localStorage.removeItem('villare_temp_cache');
+      safeStorageRemove('villare_user');
+      safeStorageRemove('villare_auth_token');
+      safeStorageRemove('villare_auth_provider');
+      safeStorageRemove('villare_temp_cache');
       setToken(null);
     }
   }, [user, isFirebaseSession]);
@@ -210,17 +251,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!json?.success || !json.user) return;
       setUser((prev) => {
         if (!prev) return prev;
-        const next = { ...prev, ...json.user, role: prev.role };
+        const merged = sanitizeClientUser({ ...prev, ...json.user, role: prev.role });
+        if (!merged) return prev;
         if (
-          prev.name === next.name &&
-          prev.email === next.email &&
-          prev.phone === next.phone &&
-          prev.avatar === next.avatar &&
-          prev.passwordUpdatedAt === next.passwordUpdatedAt
+          prev.name === merged.name &&
+          prev.email === merged.email &&
+          prev.phone === merged.phone &&
+          prev.avatar === merged.avatar &&
+          prev.passwordUpdatedAt === merged.passwordUpdatedAt
         ) {
           return prev;
         }
-        return next;
+        return merged;
       });
     } catch {
       // Keep cached user if server unreachable
@@ -281,12 +323,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && json.user) {
-        localStorage.setItem('villare_auth_provider', 'firebase');
-        localStorage.removeItem('villare_auth_token');
-        setIsFirebaseSession(true);
-        setToken(idToken);
-        setUser(json.user);
-        return { success: true, user: json.user };
+        const cleanUser = sanitizeClientUser(json.user);
+        if (cleanUser) {
+          safeStorageSet('villare_auth_provider', 'firebase');
+          safeStorageRemove('villare_auth_token');
+          setIsFirebaseSession(true);
+          setToken(idToken);
+          setUser(cleanUser);
+          return { success: true, user: cleanUser };
+        }
       }
 
       await signOut(auth).catch(() => {});
@@ -334,17 +379,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && json.user) {
-        const accounts = ensureSeededAccounts();
-        const idx = accounts.findIndex((a) => a.user.email.toLowerCase() === cleanEmail);
-        if (idx !== -1) {
-          accounts[idx] = { user: json.user, password: cleanPassword };
-        } else {
-          accounts.push({ user: json.user, password: cleanPassword });
+        const cleanUser = sanitizeClientUser(json.user);
+        if (cleanUser) {
+          const accounts = ensureSeededAccounts();
+          const idx = accounts.findIndex((a) => (a.user.email || '').toLowerCase() === cleanEmail);
+          if (idx !== -1) {
+            accounts[idx] = { user: cleanUser, password: cleanPassword };
+          } else {
+            accounts.push({ user: cleanUser, password: cleanPassword });
+          }
+          saveStoredAccounts(accounts);
+          setIsFirebaseSession(false);
+          setUser(cleanUser);
+          return { success: true, user: cleanUser };
         }
-        saveStoredAccounts(accounts);
-        setIsFirebaseSession(false);
-        setUser(json.user);
-        return { success: true, user: json.user };
       } else if (json.error) {
         return { success: false, error: json.error };
       }
@@ -425,15 +473,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && json.user) {
-        const accounts = ensureSeededAccounts();
-        const updatedAccounts = [
-          ...accounts.filter((a) => a.user.email.toLowerCase() !== cleanEmail),
-          { user: json.user, password: cleanPassword },
-        ];
-        saveStoredAccounts(updatedAccounts);
-        setIsFirebaseSession(false);
-        setUser(json.user);
-        return { success: true, user: json.user };
+        const cleanUser = sanitizeClientUser(json.user);
+        if (cleanUser) {
+          const accounts = ensureSeededAccounts();
+          const updatedAccounts = [
+            ...accounts.filter((a) => (a.user.email || '').toLowerCase() !== cleanEmail),
+            { user: cleanUser, password: cleanPassword },
+          ];
+          saveStoredAccounts(updatedAccounts);
+          setIsFirebaseSession(false);
+          setUser(cleanUser);
+          return { success: true, user: cleanUser };
+        }
       } else if (json.error) {
         return { success: false, error: json.error };
       }
@@ -516,20 +567,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateProfile = (data: Partial<User>) => {
     if (user) {
-      const sanitized = { ...data };
-      delete sanitized.role;
-      if ('avatar' in sanitized && !sanitized.avatar) {
-        sanitized.avatar = undefined;
+      const sanitizedPatch = { ...data };
+      delete sanitizedPatch.role;
+      if ('avatar' in sanitizedPatch && !sanitizedPatch.avatar) {
+        sanitizedPatch.avatar = undefined;
       }
 
-      const updated = { ...user, ...sanitized, role: user.role };
+      const updated = sanitizeClientUser({ ...user, ...sanitizedPatch, role: user.role }) || {
+        ...user,
+        ...sanitizedPatch,
+        role: user.role,
+      };
       setUser(updated);
-      localStorage.setItem('villare_user', JSON.stringify(updated));
+      safeStorageSet('villare_user', JSON.stringify(updated));
 
       const accounts = getStoredAccounts();
-      const prevEmail = user.email.toLowerCase();
+      const prevEmail = (user.email || '').toLowerCase();
       const idx = accounts.findIndex(
-        (a) => a.user.id === user.id || a.user.email.toLowerCase() === prevEmail
+        (a) => a.user.id === user.id || (a.user.email || '').toLowerCase() === prevEmail
       );
       if (idx !== -1) {
         accounts[idx].user = updated;

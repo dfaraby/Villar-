@@ -15,12 +15,15 @@ export const GuestDashboard: React.FC = () => {
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
 
   // Filter only current guest's bookings
-  const safeBookings = Array.isArray(bookings) ? bookings : [];
-  const cleanUserEmail = (user?.email || '').trim().toLowerCase();
+  const safeBookings = Array.isArray(bookings)
+    ? bookings.filter((b) => Boolean(b && typeof b === 'object'))
+    : [];
+  const cleanUserEmail = (typeof user?.email === 'string' ? user.email : '').trim().toLowerCase();
   const myBookings = safeBookings.filter(
     (b) =>
       (Boolean(user?.id) && b.guestId === user?.id) ||
-      (Boolean(cleanUserEmail) && (b.guestEmail || '').trim().toLowerCase() === cleanUserEmail)
+      (Boolean(cleanUserEmail) &&
+        (typeof b.guestEmail === 'string' ? b.guestEmail : '').trim().toLowerCase() === cleanUserEmail)
   );
 
   // Active / Upcoming / Unreviewed Completed

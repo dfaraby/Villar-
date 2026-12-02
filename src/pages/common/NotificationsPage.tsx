@@ -22,22 +22,26 @@ export const NotificationsPage: React.FC = () => {
 
   const [filter, setFilter] = useState<'all' | 'unread' | 'read'>('all');
 
-  const filteredNotifications = notifications.filter((notif) => {
+  const safeNotifications = Array.isArray(notifications)
+    ? notifications.filter((n) => Boolean(n && typeof n === 'object'))
+    : [];
+
+  const filteredNotifications = safeNotifications.filter((notif) => {
     if (filter === 'unread') return !notif.read;
     if (filter === 'read') return notif.read;
     return true;
   });
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = safeNotifications.filter((n) => !n.read).length;
 
   const handleMarkAllRead = () => {
-    notifications.forEach((n) => {
+    safeNotifications.forEach((n) => {
       if (!n.read) markNotificationAsRead(n.id);
     });
   };
 
-  const getIcon = (type: string) => {
-    switch (type.toLowerCase()) {
+  const getIcon = (type: unknown) => {
+    switch ((typeof type === 'string' ? type : '').toLowerCase()) {
       case 'booking':
         return <CalendarCheck className="w-4 h-4 text-[#B8935A]" />;
       case 'payment':
@@ -100,7 +104,7 @@ export const NotificationsPage: React.FC = () => {
                 : 'text-neutral-500 hover:text-neutral-900'
             }`}
           >
-            Semua ({notifications.length})
+            Semua ({safeNotifications.length})
           </button>
           <button
             onClick={() => setFilter('unread')}
@@ -120,7 +124,7 @@ export const NotificationsPage: React.FC = () => {
                 : 'text-neutral-500 hover:text-neutral-900'
             }`}
           >
-            Sudah Dibaca ({notifications.length - unreadCount})
+            Sudah Dibaca ({safeNotifications.length - unreadCount})
           </button>
         </div>
 

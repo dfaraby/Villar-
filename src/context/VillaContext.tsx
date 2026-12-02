@@ -110,7 +110,106 @@ const normalizeImageUrl = (url: string): string =>
   typeof url === 'string' ? url.replace(/^\/src\/assets\/images\//, '/images/') : url;
 
 const normalizeImages = (imgs?: string[]): string[] =>
-  Array.isArray(imgs) ? imgs.filter(Boolean).map(normalizeImageUrl) : [];
+  Array.isArray(imgs) ? imgs.filter((img): img is string => typeof img === 'string' && Boolean(img.trim())).map(normalizeImageUrl) : [];
+
+const safeStorageSet = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+};
+
+const toSafeErrorText = (err: unknown, fallback: string): string => {
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  if (err && typeof err === 'object') {
+    const maybeMessage = (err as Record<string, unknown>).message;
+    if (typeof maybeMessage === 'string' && maybeMessage.trim()) return maybeMessage.trim();
+  }
+  return fallback;
+};
+
+const isPlainObject = <T = Record<string, any>>(v: unknown): v is T =>
+  Boolean(v && typeof v === 'object' && !Array.isArray(v));
+
+const sanitizeBookings = (items: unknown[]): Booking[] =>
+  items.filter(isPlainObject).map((raw) => {
+    const b = raw as Booking;
+    const isBookingConfirmed =
+      b.bookingStatus === 'Confirmed' ||
+      b.bookingStatus === 'CheckedIn' ||
+      b.bookingStatus === 'CheckedOut';
+    const isUnpaid =
+      b.paymentStatus === 'Waiting Payment' ||
+      b.paymentStatus === 'Waiting Verification' ||
+      b.paymentStatus === 'Pending';
+    return {
+      ...b,
+      id: typeof b.id === 'string' ? b.id : String(b.id ?? ''),
+      guestId: typeof b.guestId === 'string' ? b.guestId : String(b.guestId ?? ''),
+      guestName: typeof b.guestName === 'string' ? b.guestName : 'Tamu',
+      guestEmail: typeof b.guestEmail === 'string' ? b.guestEmail : '',
+      guestPhone: typeof b.guestPhone === 'string' ? b.guestPhone : '',
+      propertyId: typeof b.propertyId === 'string' ? b.propertyId : '',
+      propertyName: typeof b.propertyName === 'string' ? b.propertyName : 'Villaré Villa',
+      unitId: typeof b.unitId === 'string' ? b.unitId : '',
+      unitName: typeof b.unitName === 'string' ? b.unitName : 'Unit Villa',
+      checkIn: typeof b.checkIn === 'string' ? b.checkIn : '',
+      checkOut: typeof b.checkOut === 'string' ? b.checkOut : '',
+      totalNights: Number.isFinite(Number(b.totalNights)) ? Number(b.totalNights) : 1,
+      totalPrice: Number.isFinite(Number(b.totalPrice)) ? Number(b.totalPrice) : 0,
+      createdAt: typeof b.createdAt === 'string' ? b.createdAt : '',
+      updatedAt: typeof b.updatedAt === 'string' ? b.updatedAt : '',
+      ...(isBookingConfirmed && isUnpaid
+        ? {
+            paymentStatus: 'Paid' as PaymentStatus,
+            paymentMethod: b.paymentMethod || 'Bank Transfer',
+          }
+        : {}),
+    };
+  });
+
+const sanitizePayments = (items: unknown[], confirmedBookingIds?: Set<string>): Payment[] =>
+  items.filter(isPlainObject).map((raw) => {
+    const p = raw as Payment;
+    const shouldAutoVerify =
+      confirmedBookingIds?.has(p.bookingId) &&
+      (p.status === 'Waiting Payment' ||
+        p.status === 'Waiting Verification' ||
+        p.status === 'Pending');
+    return {
+      ...p,
+      id: typeof p.id === 'string' ? p.id : String(p.id ?? ''),
+      bookingId: typeof p.bookingId === 'string' ? p.bookingId : String(p.bookingId ?? ''),
+      guestId: typeof p.guestId === 'string' ? p.guestId : String(p.guestId ?? ''),
+      guestName: typeof p.guestName === 'string' ? p.guestName : 'Tamu',
+      amount: Number.isFinite(Number(p.amount)) ? Number(p.amount) : 0,
+      method: (typeof p.method === 'string' && p.method ? p.method : 'QRIS') as Payment['method'],
+      transactionTime: typeof p.transactionTime === 'string' ? p.transactionTime : '',
+      ...(shouldAutoVerify
+        ? {
+            status: 'Paid' as PaymentStatus,
+            verifiedAt: p.verifiedAt || new Date().toISOString(),
+          }
+        : {}),
+    };
+  });
+
+const sanitizeNotifications = (items: unknown[]): NotificationItem[] =>
+  items.filter(isPlainObject).map((raw, idx) => {
+    const n = raw as NotificationItem;
+    const type = n.type === 'booking' || n.type === 'payment' || n.type === 'system' ? n.type : 'system';
+    return {
+      ...n,
+      id: typeof n.id === 'string' && n.id ? n.id : `notif-${idx}`,
+      title: typeof n.title === 'string' ? n.title : 'Notifikasi',
+      message: typeof n.message === 'string' ? n.message : '',
+      type,
+      timestamp: typeof n.timestamp === 'string' ? n.timestamp : '',
+      read: Boolean(n.read),
+      link: typeof n.link === 'string' && n.link ? n.link : undefined,
+    };
+  });
 
 export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { token, user, refreshAuthToken } = useAuth();
@@ -131,7 +230,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((p: Property, idx: number) => {
+          const valid = (parsed as unknown[]).filter(isPlainObject<Property>).map((p: Property, idx: number) => {
             const imgs = normalizeImages(p.images);
             if (imgs.length === 0) {
               const matched = INITIAL_PROPERTIES.find((ip) => ip.id === p.id) || INITIAL_PROPERTIES[idx];
@@ -139,6 +238,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
             return { ...p, images: imgs };
           });
+          if (valid.length > 0) return valid;
         }
       } catch (err) {
         console.error('Error parsing villare_properties:', err);
@@ -154,7 +254,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           // Verify and synchronize images with rich distinct villa photos
-          return parsed.map((u: Unit, idx: number) => {
+          const valid = (parsed as unknown[]).filter(isPlainObject<Unit>).map((u: Unit, idx: number) => {
             const matchedInitial = INITIAL_UNITS.find((iu) => iu.id === u.id) || INITIAL_UNITS[idx];
             const imgs = normalizeImages(u.images);
             // If unit has no images, or if it was an initial unit whose photos should be enriched
@@ -166,6 +266,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
             return { ...u, images: imgs };
           });
+          if (valid.length > 0) return valid;
         }
       } catch (err) {
         console.error('Error parsing villare_units:', err);
@@ -180,24 +281,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return parsed.map((b: Booking) => {
-            const isBookingConfirmed =
-              b.bookingStatus === 'Confirmed' ||
-              b.bookingStatus === 'CheckedIn' ||
-              b.bookingStatus === 'CheckedOut';
-            const isUnpaid =
-              b.paymentStatus === 'Waiting Payment' ||
-              b.paymentStatus === 'Waiting Verification' ||
-              b.paymentStatus === 'Pending';
-            if (isBookingConfirmed && isUnpaid) {
-              return {
-                ...b,
-                paymentStatus: 'Paid' as PaymentStatus,
-                paymentMethod: b.paymentMethod || 'Bank Transfer',
-              };
-            }
-            return b;
-          });
+          return sanitizeBookings(parsed);
         }
       } catch (err) {
         console.error('Error parsing villare_bookings:', err);
@@ -219,7 +303,8 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               const parsedBookings = JSON.parse(savedBookingsRaw);
               if (Array.isArray(parsedBookings)) {
                 confirmedBookingIds = new Set(
-                  parsedBookings
+                  (parsedBookings as unknown[])
+                    .filter(isPlainObject<Booking>)
                     .filter(
                       (b: Booking) =>
                         b.bookingStatus === 'Confirmed' ||
@@ -234,21 +319,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               // ignore secondary parse error
             }
           }
-          return parsed.map((p: Payment) => {
-            if (
-              confirmedBookingIds.has(p.bookingId) &&
-              (p.status === 'Waiting Payment' ||
-                p.status === 'Waiting Verification' ||
-                p.status === 'Pending')
-            ) {
-              return {
-                ...p,
-                status: 'Paid' as PaymentStatus,
-                verifiedAt: p.verifiedAt || new Date().toISOString(),
-              };
-            }
-            return p;
-          });
+          return sanitizePayments(parsed, confirmedBookingIds);
         }
       } catch (err) {
         console.error('Error parsing villare_payments:', err);
@@ -262,7 +333,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const saved = localStorage.getItem('villare_audit_logs');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return parsed.filter(isPlainObject) as AuditLog[];
       }
     } catch {
       // ignore corrupted audit logs
@@ -275,7 +346,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const saved = localStorage.getItem('villare_notifications');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return sanitizeNotifications(parsed);
       }
     } catch {
       // ignore corrupted notifications
@@ -289,7 +360,8 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          const valid = parsed.filter(isPlainObject) as Review[];
+          if (valid.length > 0) return valid;
         }
       } catch {
         // fallback
@@ -300,31 +372,31 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // LocalStorage sync
   useEffect(() => {
-    localStorage.setItem('villare_properties', JSON.stringify(properties));
+    safeStorageSet('villare_properties', JSON.stringify(properties));
   }, [properties]);
 
   useEffect(() => {
-    localStorage.setItem('villare_units', JSON.stringify(units));
+    safeStorageSet('villare_units', JSON.stringify(units));
   }, [units]);
 
   useEffect(() => {
-    localStorage.setItem('villare_bookings', JSON.stringify(bookings));
+    safeStorageSet('villare_bookings', JSON.stringify(bookings));
   }, [bookings]);
 
   useEffect(() => {
-    localStorage.setItem('villare_payments', JSON.stringify(payments));
+    safeStorageSet('villare_payments', JSON.stringify(payments));
   }, [payments]);
 
   useEffect(() => {
-    localStorage.setItem('villare_audit_logs', JSON.stringify(auditLogs));
+    safeStorageSet('villare_audit_logs', JSON.stringify(auditLogs));
   }, [auditLogs]);
 
   useEffect(() => {
-    localStorage.setItem('villare_notifications', JSON.stringify(notifications));
+    safeStorageSet('villare_notifications', JSON.stringify(notifications));
   }, [notifications]);
 
   useEffect(() => {
-    localStorage.setItem('villare_reviews', JSON.stringify(reviews));
+    safeStorageSet('villare_reviews', JSON.stringify(reviews));
   }, [reviews]);
 
   const addAuditLog = (action: string, entity: string, user: string, details: string) => {
@@ -401,7 +473,7 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             if (startEpoch === mutationEpochRef.current && inFlightMutationsRef.current === 0) {
               if (Array.isArray(catJson.properties)) {
                 setProperties(
-                  catJson.properties.map((p: Property) => ({
+                  catJson.properties.filter(isPlainObject).map((p: Property) => ({
                     ...p,
                     images: normalizeImages(p.images),
                   }))
@@ -409,24 +481,26 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               }
               if (Array.isArray(catJson.units)) {
                 setUnits(
-                  catJson.units.map((u: Unit) => ({
+                  catJson.units.filter(isPlainObject).map((u: Unit) => ({
                     ...u,
                     images: normalizeImages(u.images),
                   }))
                 );
               }
               if (Array.isArray(catJson.reviews)) {
-                setReviews(catJson.reviews);
+                setReviews(catJson.reviews.filter(isPlainObject) as Review[]);
               }
               if (Array.isArray(catJson.bookedRanges)) {
-                setPublicBookedRanges(catJson.bookedRanges);
+                setPublicBookedRanges(catJson.bookedRanges.filter(isPlainObject));
               }
             }
           }
         } else {
           const errJson = await catRes.json().catch(() => null);
           setDbSyncStatus('error');
-          if (errJson?.error) setDbSyncError(errJson.error);
+          if (errJson?.error) {
+            setDbSyncError(toSafeErrorText(errJson.error, 'Gagal memuat data katalog dari server.'));
+          }
         }
 
         if (token) {
@@ -464,11 +538,11 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ) {
             const opJson = await opRes.json().catch(() => null);
             if (opJson?.success) {
-              if (Array.isArray(opJson.bookings)) setBookings(opJson.bookings);
-              if (Array.isArray(opJson.payments)) setPayments(opJson.payments);
-              if (Array.isArray(opJson.notifications)) setNotifications(opJson.notifications);
+              if (Array.isArray(opJson.bookings)) setBookings(sanitizeBookings(opJson.bookings));
+              if (Array.isArray(opJson.payments)) setPayments(sanitizePayments(opJson.payments));
+              if (Array.isArray(opJson.notifications)) setNotifications(sanitizeNotifications(opJson.notifications));
               if (Array.isArray(opJson.auditLogs) && user?.role === 'OWNER') {
-                setAuditLogs(opJson.auditLogs);
+                setAuditLogs(opJson.auditLogs.filter(isPlainObject) as AuditLog[]);
               }
             }
           }
@@ -581,13 +655,13 @@ export const VillaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.success) {
-          const errMsg =
-            data?.error ||
-            (res.status === 413
+          const fallbackMsg =
+            res.status === 413
               ? 'Ukuran gambar terlalu besar untuk dikirim ke server. Gunakan foto lebih kecil.'
               : res.status === 401 || res.status === 403
               ? 'Akses ditolak atau sesi berakhir. Silakan login ulang sebagai Owner.'
-              : `Gagal menyimpan ke database (HTTP ${res.status}).`);
+              : `Gagal menyimpan ke database (HTTP ${res.status}).`;
+          const errMsg = toSafeErrorText(data?.error, fallbackMsg);
           setDbSyncStatus('error');
           setDbSyncError(errMsg);
           return { ok: false, data, error: errMsg };

@@ -5,11 +5,11 @@ import { User, Mail, Phone, Lock, Save, CheckCircle2, Camera, Trash2, AlertCircl
 export const GuestProfile: React.FC = () => {
   const { user, token, updateProfile } = useAuth();
 
-  const [name, setName] = useState(user?.name || '');
-  const [email, setEmail] = useState(user?.email || '');
-  const [phone, setPhone] = useState(user?.phone || '');
-  const [avatar, setAvatar] = useState<string>(user?.avatar || '');
-  const [avatarPreview, setAvatarPreview] = useState<string>(user?.avatar || '');
+  const [name, setName] = useState(typeof user?.name === 'string' ? user.name : '');
+  const [email, setEmail] = useState(typeof user?.email === 'string' ? user.email : '');
+  const [phone, setPhone] = useState(typeof user?.phone === 'string' ? user.phone : '');
+  const [avatar, setAvatar] = useState<string>(typeof user?.avatar === 'string' ? user.avatar : '');
+  const [avatarPreview, setAvatarPreview] = useState<string>(typeof user?.avatar === 'string' ? user.avatar : '');
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -26,11 +26,11 @@ export const GuestProfile: React.FC = () => {
 
   useEffect(() => {
     if (!user) return;
-    setName(user.name || '');
-    setEmail(user.email || '');
-    setPhone(user.phone || '');
-    setAvatar(user.avatar || '');
-    setAvatarPreview(user.avatar || '');
+    setName(typeof user.name === 'string' ? user.name : '');
+    setEmail(typeof user.email === 'string' ? user.email : '');
+    setPhone(typeof user.phone === 'string' ? user.phone : '');
+    setAvatar(typeof user.avatar === 'string' ? user.avatar : '');
+    setAvatarPreview(typeof user.avatar === 'string' ? user.avatar : '');
   }, [user?.id, user?.name, user?.email, user?.phone, user?.avatar]);
 
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -122,8 +122,13 @@ export const GuestProfile: React.FC = () => {
           setProfileError(json.error || 'Gagal menyimpan pembaruan profil.');
           return;
         }
-        if (res.ok && json.user) {
-          nextUserData = json.user;
+        if (res.ok && json.user && typeof json.user === 'object') {
+          nextUserData = {
+            name: typeof json.user.name === 'string' ? json.user.name : nextUserData.name,
+            email: typeof json.user.email === 'string' ? json.user.email : nextUserData.email,
+            phone: typeof json.user.phone === 'string' ? json.user.phone : nextUserData.phone,
+            avatar: typeof json.user.avatar === 'string' && json.user.avatar.trim() ? json.user.avatar.trim() : undefined,
+          };
         }
 
         if (trimmedCurrent && trimmedNew && !isStaticNoApi) {
@@ -201,10 +206,10 @@ export const GuestProfile: React.FC = () => {
           {/* Avatar Management Section */}
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 pb-6 border-b border-neutral-100">
             <div className="relative group shrink-0">
-              {avatarPreview && !avatarLoadError ? (
+              {typeof avatarPreview === 'string' && avatarPreview.trim() && !avatarLoadError ? (
                 <img
                   src={avatarPreview}
-                  alt={name}
+                  alt={name || 'Guest'}
                   referrerPolicy="no-referrer"
                   onError={() => setAvatarLoadError(true)}
                   className="w-24 h-24 rounded-full object-cover border-2 border-[#B8935A] shadow-md"

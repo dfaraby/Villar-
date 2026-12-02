@@ -3,10 +3,11 @@
  * e.g. 750000 -> "Rp750.000", 1250000 -> "Rp1.250.000"
  */
 export function formatIDR(amount: number): string {
-  if (isNaN(amount) || amount === null || amount === undefined) {
+  const numeric = typeof amount === 'number' ? amount : Number(amount);
+  if (!Number.isFinite(numeric)) {
     return 'Rp0';
   }
-  const formatted = Math.round(amount)
+  const formatted = Math.round(numeric)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return `Rp${formatted}`;
@@ -16,7 +17,7 @@ export function formatIDR(amount: number): string {
  * Formats date into readable string, e.g. "15 Okt 2026"
  */
 export function formatDate(dateString: string): string {
-  if (!dateString) return '-';
+  if (typeof dateString !== 'string' || !dateString.trim()) return '-';
   try {
     const date = new Date(dateString);
     if (isNaN(date.getTime())) return dateString;
@@ -34,7 +35,7 @@ export function formatDate(dateString: string): string {
  * Formats date and time, e.g. "15 Okt 2026, 14:30 WIB"
  */
 export function formatDateTime(dateString: string): string {
-  if (!dateString) return '-';
+  if (typeof dateString !== 'string' || !dateString.trim()) return '-';
   try {
     const date = new Date(dateString);
     if (isNaN(date.getTime())) return dateString;
@@ -56,10 +57,11 @@ export function formatDateTime(dateString: string): string {
  * Calculates days between two YYYY-MM-DD dates
  */
 export function calculateNights(checkIn: string, checkOut: string): number {
-  if (!checkIn || !checkOut) return 1;
+  if (typeof checkIn !== 'string' || typeof checkOut !== 'string' || !checkIn || !checkOut) return 1;
   const start = new Date(checkIn);
   const end = new Date(checkOut);
   const diffTime = end.getTime() - start.getTime();
+  if (!Number.isFinite(diffTime)) return 1;
   const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
   return diffDays > 0 ? diffDays : 1;
 }

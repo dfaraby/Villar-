@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { VillaProvider } from './context/VillaContext';
 import { ScrollToTop } from './components/common/ScrollToTop';
@@ -50,11 +50,22 @@ import { GuestBookings } from './pages/guest/GuestBookings';
 import { GuestPayments } from './pages/guest/GuestPayments';
 import { GuestProfile } from './pages/guest/GuestProfile';
 
+const TRANSIENT_CACHE_KEYS = [
+  'villare_temp_cache',
+  'villare_notifications',
+  'villare_bookings',
+  'villare_payments',
+  'villare_properties',
+  'villare_units',
+  'villare_reviews',
+  'villare_audit_logs',
+];
+
 class AppErrorBoundary extends React.Component<
-  { children: React.ReactNode },
+  { children: React.ReactNode; resetKey?: string },
   { hasError: boolean }
 > {
-  constructor(props: { children: React.ReactNode }) {
+  constructor(props: { children: React.ReactNode; resetKey?: string }) {
     super(props);
     this.state = { hasError: false };
   }
@@ -63,9 +74,26 @@ class AppErrorBoundary extends React.Component<
     return { hasError: true };
   }
 
+  componentDidUpdate(prevProps: { resetKey?: string }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
   componentDidCatch(error: unknown) {
     console.error('Uncaught UI render error:', error);
   }
+
+  private handleRecoverReload = () => {
+    try {
+      for (const key of TRANSIENT_CACHE_KEYS) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    window.location.reload();
+  };
 
   render() {
     if (this.state.hasError) {
@@ -81,7 +109,7 @@ class AppErrorBoundary extends React.Component<
             <div className="flex items-center justify-center gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={this.handleRecoverReload}
                 className="px-4 py-2.5 bg-[#19201E] hover:bg-[#B8935A] text-white text-xs font-semibold rounded-xl transition-colors"
               >
                 Muat Ulang
@@ -101,13 +129,18 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
+const RouteErrorBoundary: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const location = useLocation();
+  return <AppErrorBoundary resetKey={location.pathname}>{children}</AppErrorBoundary>;
+};
+
 export default function App() {
   return (
     <AuthProvider>
       <VillaProvider>
         <BrowserRouter>
           <ScrollToTop />
-          <AppErrorBoundary>
+          <RouteErrorBoundary>
             <Routes>
             {/* Public Multi-Page Routes */}
             <Route element={<PublicLayout />}>
@@ -185,7 +218,7 @@ export default function App() {
             {/* Fallback */}
             <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-          </AppErrorBoundary>
+          </RouteErrorBoundary>
         </BrowserRouter>
       </VillaProvider>
     </AuthProvider>

@@ -43,12 +43,21 @@ export const GuestBookings: React.FC = () => {
     }
   };
 
-  const safeBookings = Array.isArray(bookings) ? bookings : [];
-  const cleanUserEmail = (user?.email || '').trim().toLowerCase();
+  const safeBookings = Array.isArray(bookings)
+    ? bookings.filter((b) => Boolean(b && typeof b === 'object'))
+    : [];
+  const safeProperties = Array.isArray(properties)
+    ? properties.filter((p) => Boolean(p && typeof p === 'object'))
+    : [];
+  const safeUnits = Array.isArray(units)
+    ? units.filter((u) => Boolean(u && typeof u === 'object'))
+    : [];
+  const cleanUserEmail = (typeof user?.email === 'string' ? user.email : '').trim().toLowerCase();
   const myBookings = safeBookings.filter(
     (b) =>
       (Boolean(user?.id) && b.guestId === user?.id) ||
-      (Boolean(cleanUserEmail) && (b.guestEmail || '').trim().toLowerCase() === cleanUserEmail)
+      (Boolean(cleanUserEmail) &&
+        (typeof b.guestEmail === 'string' ? b.guestEmail : '').trim().toLowerCase() === cleanUserEmail)
   );
 
   const filtered = myBookings.filter((b) => {
@@ -142,11 +151,11 @@ export const GuestBookings: React.FC = () => {
       ) : (
         <div className="space-y-4">
           {filtered.map((b) => {
-            const prop = properties.find((p) => p.id === b.propertyId);
-            const unit = units.find((u) => u.id === b.unitId || u.name === b.unitName);
+            const prop = safeProperties.find((p) => p.id === b.propertyId);
+            const unit = safeUnits.find((u) => u.id === b.unitId || u.name === b.unitName);
             const bookingImage =
-              unit?.images?.[0] ||
-              prop?.images?.[0] ||
+              (Array.isArray(unit?.images) && typeof unit.images[0] === 'string' && unit.images[0]) ||
+              (Array.isArray(prop?.images) && typeof prop.images[0] === 'string' && prop.images[0]) ||
               '/images/villa_puncak_view_1790904213657.jpg';
 
             return (

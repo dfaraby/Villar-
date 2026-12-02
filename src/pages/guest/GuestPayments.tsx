@@ -10,15 +10,20 @@ export const GuestPayments: React.FC = () => {
   const { payments, bookings } = useVilla();
 
   // Filter only current guest's payments
-  const safeBookings = Array.isArray(bookings) ? bookings : [];
-  const safePayments = Array.isArray(payments) ? payments : [];
-  const cleanUserEmail = (user?.email || '').trim().toLowerCase();
+  const safeBookings = Array.isArray(bookings)
+    ? bookings.filter((b) => Boolean(b && typeof b === 'object'))
+    : [];
+  const safePayments = Array.isArray(payments)
+    ? payments.filter((p) => Boolean(p && typeof p === 'object'))
+    : [];
+  const cleanUserEmail = (typeof user?.email === 'string' ? user.email : '').trim().toLowerCase();
   const myBookingIds = new Set(
     safeBookings
       .filter(
         (b) =>
           (Boolean(user?.id) && b.guestId === user?.id) ||
-          (Boolean(cleanUserEmail) && (b.guestEmail || '').trim().toLowerCase() === cleanUserEmail)
+          (Boolean(cleanUserEmail) &&
+            (typeof b.guestEmail === 'string' ? b.guestEmail : '').trim().toLowerCase() === cleanUserEmail)
       )
       .map((b) => b.id)
   );

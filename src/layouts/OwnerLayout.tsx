@@ -31,7 +31,10 @@ export const OwnerLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifDropdown, setNotifDropdown] = useState(false);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const safeNotifications = Array.isArray(notifications)
+    ? notifications.filter((n) => Boolean(n && typeof n === 'object'))
+    : [];
+  const unreadCount = safeNotifications.filter((n) => !n.read).length;
 
   const sidebarLinks = [
     { name: 'Dashboard', path: '/owner/dashboard', icon: LayoutDashboard },
@@ -203,10 +206,10 @@ export const OwnerLayout: React.FC = () => {
                   </div>
 
                   <div className="max-h-72 overflow-y-auto divide-y divide-neutral-50">
-                    {notifications.length === 0 ? (
+                    {safeNotifications.length === 0 ? (
                       <p className="p-4 text-xs text-center text-neutral-400">Tidak ada notifikasi</p>
                     ) : (
-                      notifications.slice(0, 5).map((notif) => (
+                      safeNotifications.slice(0, 5).map((notif) => (
                         <div
                           key={notif.id}
                           onClick={() => {
@@ -263,7 +266,7 @@ export const OwnerLayout: React.FC = () => {
             <div className="mb-6 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start justify-between gap-3 shadow-xs">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <span>{dbSyncError}</span>
+                <span>{typeof dbSyncError === 'string' ? dbSyncError : 'Koneksi sinkronisasi terganggu.'}</span>
               </div>
               <button
                 type="button"

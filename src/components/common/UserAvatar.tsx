@@ -29,14 +29,16 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     setImgFailed(false);
   }, [avatar]);
 
-  const initial = String(name || 'U').trim().charAt(0).toUpperCase() || 'U';
-  const sizeCls = SIZE_CLASSES[size];
+  const safeName = typeof name === 'string' && name.trim() ? name.trim() : 'U';
+  const safeAvatar = typeof avatar === 'string' && avatar.trim() ? avatar.trim() : undefined;
+  const initial = safeName.charAt(0).toUpperCase() || 'U';
+  const sizeCls = SIZE_CLASSES[size] || SIZE_CLASSES.md;
 
-  if (avatar && !imgFailed) {
+  if (safeAvatar && !imgFailed) {
     return (
       <img
-        src={avatar}
-        alt={name}
+        src={safeAvatar}
+        alt={safeName}
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
         className={`${sizeCls} rounded-full object-cover shrink-0 ${borderClassName} ${className}`}
@@ -46,7 +48,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 
   return (
     <div
-      aria-label={name}
+      aria-label={safeName}
       className={`${sizeCls} rounded-full bg-[#B8935A] text-white flex items-center justify-center font-bold shrink-0 ${className}`}
     >
       {initial}
